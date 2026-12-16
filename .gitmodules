@@ -1,0 +1,3 @@
+[submodule "extern/renpy"]
+	path = extern/renpy
+	url = https://github.com/renpy/renpy.git

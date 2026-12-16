@@ -1,0 +1,27 @@
+{
+  "texts": {
+    "error.already_running": "The machine is already running.",
+    "error.game_init_failed": "Ren'Py could not start this game. Is it a Ren'Py 8.5 game's game folder, zipped with game/ at the top?",
+    "error.game_not_opened": "The game's zip (%1) could not be opened.",
+    "error.game_not_zip": "The game file %1 is not a zip file. Zip the game folder (game/ inside it) and open the .zip.",
+    "error.no_game": "No Ren'Py game zip was given to the project.",
+    "error.no_picture_memory": "The core could not reserve its picture buffer.",
+    "error.no_scripts": "This zip holds no Ren'Py scripts (.rpyc or .rpymc): a Ren'Py game's game/ folder has them.",
+    "error.renpy_new": "This game was made with Ren'Py 8.6 or later (SDL3 and the GL2/8.6 script format), which this core does not run. Open it with the Ren'Py 8.6 core.",
+    "error.renpy_old": "This game was made with Ren'Py 7.x or an older release (Python 2 or the old script format), which this core does not run. Open it with the Ren'Py 7.x core.",
+    "error.rpa_version": "The archive %1 is not a Ren'Py 8.5 archive format (RPA-2.0 or RPA-3.0). It may be from another generation of Ren'Py; open it with that version's core.",
+    "error.save_bad_name": "The save data zip %1 holds %2, which is not a name in the game's user folder.",
+    "error.save_not_zip": "The save data file %1 is not a zip Ren'Py can read.",
+    "error.save_unreadable": "The save data file %1 could not be read.",
+    "setting.drawingcode": "Drawing Code",
+    "setting.drawingcode.about": "Which of the CPU's instructions the code that draws the pictures may use. AVX2 (the default): also those of most PCs made since 2013, which draw faster; on a computer without them the baseline is used, and the pictures may then differ from another computer's by a shade. Baseline: only those every 64-bit PC has, so a movie gives the same pictures on any computer. The game itself plays the same either way.",
+    "setting.framerate": "Frame Rate",
+    "setting.framerate.about": "How many frames make a second of the game's time. Ren'Py runs one step of the game per frame and is told that 1/rate of a second went by. 60 is what most games are made for. It is part of the machine, so a movie needs the same value.",
+    "setting.starttime": "Starting Clock",
+    "setting.starttime.about": "The date and time the game reads (Python's time and date functions) when it starts, in seconds since 1970 (Unix time), in UTC; it then runs with the frames. The default is the first of January 2000. This is a setting, and not your computer's clock, so that a movie plays back the same on any day. It is part of the machine, so a movie needs the same value.",
+    "slot.game": "Game",
+    "slot.game.help": "The game's folder as a zip: the game/ directory (with its .rpyc scripts, .rpa archives, images and sound) is at the top of the zip, as Ren'Py's own game folder is. The zip is read where it is; the game's files are never copied into the machine's memory or written to disk.",
+    "slot.savedata": "Save data",
+    "slot.savedata.help": "What the game keeps in its user folder (saves, persistent and other preferences), as Emulator > Export Save Data wrote it: each file under its own name, or the .zip the export makes of several. They are put in the user folder before the game starts, so the game finds them as its own. Files in folders of the export go back in those folders only from the .zip."
+  }
+}

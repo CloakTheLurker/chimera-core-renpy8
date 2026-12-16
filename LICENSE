@@ -1,0 +1,47 @@
+MIT License
+
+Copyright (c) 2026 Sergio Martin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+What this license covers, and what the built core contains
+
+The license above covers this repository's own code: the Chimera module in
+module/chimera, the scripts in waterbox/ and the documents.
+
+The core package built from it (renpy8.chimeraCore) also contains:
+
+- Ren'Py 8.5.3, built from extern/renpy with patches/0001-chimera-core.patch
+  applied. Ren'Py is under the MIT license (portions LGPL); its license
+  text is in licenses/RenPy-LICENSE.txt;
+- CPython 3.12.8 (PSF License 2), built static as the game's Python;
+- SDL2 2.0.20 and SDL2_image 2.6.2 (zlib), patched by
+  patches/sdl2-chimera.diff;
+- Mesa 24.0.9 (MIT), the software OpenGL the core draws with, with the
+  patches in waterbox/mesa-patches applied;
+- LLVM 18.1.8 (Apache 2.0 with the LLVM exception), which Mesa's llvmpipe
+  compiles shaders with;
+- the static C libraries built by waterbox/build-deps.sh (zlib, libpng,
+  libjpeg-turbo, libwebp, FreeType, FriBidi, HarfBuzz, FFmpeg, Assimp) and
+  the pure Python packages six and ecdsa, each under its own license.
+
+Each package carries these texts in its licenses/ folder
+(waterbox/package-licenses.json says which). The package carries no game.

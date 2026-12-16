@@ -1,0 +1,487 @@
+diff -ruN renpy/renpy/audio/audio.py renpy-work/renpy/audio/audio.py
+--- renpy/renpy/audio/audio.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/audio/audio.py	2026-12-16 08:58:43.110250150 -0500
+@@ -1150,12 +1150,8 @@
+     with periodic_condition:
+         periodic_thread_quit = False
+ 
+-        if not renpy.emscripten:
+-            periodic_thread = threading.Thread(target=periodic_thread_main)
+-            periodic_thread.daemon = True
+-            periodic_thread.start()
+-        else:
+-            periodic_thread = None
++        # Chimera: periodic() runs the pass in the game's thread.
++        periodic_thread = None
+ 
+ 
+ def fadeout_all():
+diff -ruN renpy/renpy/config.py renpy-work/renpy/config.py
+--- renpy/renpy/config.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/config.py	2026-12-16 08:58:43.105826311 -0500
+@@ -136,7 +136,7 @@
+ mouse = None
+ 
+ # The default sound playback sample rate.
+-sound_sample_rate = 48000
++sound_sample_rate = 44100
+ 
+ # The default fadeout used when playing or stopping audio.
+ fadeout_audio = 0.016
+@@ -875,9 +875,7 @@
+ fast_skipping_callbacks = []
+ 
+ # Should the audio periodic callback run in its own thread.
+-audio_periodic_thread = True
+-if renpy.emscripten:
+-    audio_periodic_thread = False
++audio_periodic_thread = False
+ 
+ # A list of fonts to preload on Ren'Py startup.
+ preload_fonts = []
+diff -ruN renpy/renpy/display/core.py renpy-work/renpy/display/core.py
+--- renpy/renpy/display/core.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/display/core.py	2026-12-16 08:58:43.116928802 -0500
+@@ -1630,18 +1630,16 @@
+ 
+         self.check_background_screenshot()
+ 
+-        if renpy.emscripten:
+-            emscripten.sleep(0)
++        # Chimera: the game runs on its own thread and yields here, between
++        # frames, until the core advances the clock and delivers this frame's
++        # events. Without an event this parks until the next frame.
++        import chimera
+ 
+-            while True:
+-                ev = pygame.event.poll()
+-                if ev.type != pygame.NOEVENT:
+-                    break
+-
+-                emscripten.sleep(1)
+-
+-        else:
+-            ev = pygame.event.wait()
++        while True:
++            chimera.frame_yield()
++            ev = pygame.event.poll()
++            if ev.type != pygame.NOEVENT:
++                break
+ 
+         self.last_event = ev
+ 
+@@ -2958,10 +2956,8 @@
+ 
+                     if redraw_time != old_redraw_time:
+                         if time_left <= 0:
+-                            try:
+-                                pygame.event.post(self.redraw_event)
+-                            except Exception:
+-                                pass
++                            # Chimera: the frame boundary yields; posting an
++                            # immediate redraw event would spin at a fixed clock.
+                             pygame.time.set_timer(REDRAW, 0)
+                         else:
+                             pygame.time.set_timer(REDRAW, max(int(time_left * 1000), 1), once=True)
+@@ -2983,11 +2979,14 @@
+                     time_left = min(time_left, 3600)
+                     _timeout_in = time_left
+ 
+-                    if time_left <= 0:
++                    if time_left < 0:
+                         self.timeout_time = None
+                         pygame.time.set_timer(TIMEEVENT, 0)
+                         self.post_time_event()
+                     elif self.timeout_time != old_timeout_time:
++                        # Chimera: a timeout exactly at the current fixed
++                        # instant is delivered by the 1ms timer on the next
++                        # frame; posting TIMEEVENT now would spin forever.
+                         # Always set to at least 1ms.
+                         pygame.time.set_timer(TIMEEVENT, int(time_left * 1000 + 1))
+                         old_timeout_time = self.timeout_time
+@@ -3022,8 +3021,11 @@
+                 self.interaction_counter = 0
+ 
+                 if ev.type == pygame.NOEVENT:
+-                    if can_block and (not needs_redraw) and (not self.prediction_coroutine) and (not self.mouse_move):
+-                        pygame.time.wait(1)
++                    # Chimera: one loop iteration per frame even when an
++                    # animation wants a redraw; the clock is the machine's.
++                    import chimera
++
++                    chimera.frame_yield()
+ 
+                     continue
+ 
+diff -ruN renpy/renpy/display/im.py renpy-work/renpy/display/im.py
+--- renpy/renpy/display/im.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/display/im.py	2026-12-16 08:58:43.109012705 -0500
+@@ -110,13 +110,8 @@
+         # preload pass is responsible for setting this to True and False.
+         self.in_preload_pass: bool = False
+ 
+-        # The preload thread.
+-        if not renpy.emscripten:
+-            self.preload_thread = threading.Thread(target=self.preload_thread_main, name="preloader")
+-            self.preload_thread.daemon = True
+-            self.preload_thread.start()
+-        else:
+-            self.preload_thread = None
++        # Chimera: no preload thread; images load when they are drawn.
++        self.preload_thread = None
+ 
+         # Have we been added this tick?
+         self.added: set[ImageBase] = set()
+@@ -135,8 +130,8 @@
+         Returns true if the cache does not have any images to preload.
+         """
+ 
+-        with self.preload_lock:
+-            return not self.preloads
++        # Chimera: without a preload thread there is nothing pending.
++        return True
+ 
+     def get_total_size(self) -> int:
+         """
+diff -ruN renpy/renpy/exports/fetchexports.py renpy-work/renpy/exports/fetchexports.py
+--- renpy/renpy/exports/fetchexports.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/exports/fetchexports.py	2026-12-16 08:58:43.111994945 -0500
+@@ -36,12 +36,8 @@
+ 
+ from urllib.parse import urlencode as _urlencode
+ 
+-try:
+-    import urllib.request
+-
+-    proxies = urllib.request.getproxies()
+-except Exception as e:
+-    proxies = {}
++# Chimera: no network; fetch fails cleanly without importing urllib.
++proxies = {}
+ 
+ 
+ class FetchError(Exception):
+@@ -93,6 +89,9 @@
+     Returns either a bytes object, or a FetchError.
+     """
+ 
++    # Chimera: no network.
++    return FetchError("Network is not available in this core.", None)
++
+     import threading
+     import requests
+ 
+diff -ruN renpy/renpy/gl2/gl2shadercache.py renpy-work/renpy/gl2/gl2shadercache.py
+--- renpy/renpy/gl2/gl2shadercache.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/gl2/gl2shadercache.py	2026-12-16 08:58:43.110981719 -0500
+@@ -395,6 +395,9 @@
+         Saves the list of shaders to the file.
+         """
+ 
++        # Chimera: the shader cache is off; nothing is written.
++        return
++
+         if not self.dirty:
+             return
+ 
+@@ -433,6 +436,9 @@
+         for which the parts exist, and for which compilation can succeed.
+         """
+ 
++        # Chimera: the shader cache is off.
++        return
++
+         try:
+             with renpy.loader.load(self.filename) as f:
+                 for l in f:
+diff -ruN renpy/renpy/loadsave.py renpy-work/renpy/loadsave.py
+--- renpy/renpy/loadsave.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/loadsave.py	2026-12-16 08:58:43.109967666 -0500
+@@ -370,12 +370,8 @@
+ 
+     autosave_not_running.clear()
+ 
+-    if not renpy.emscripten:
+-        autosave_thread = threading.Thread(target=autosave_thread_function, args=(take_screenshot,))
+-        autosave_thread.daemon = True
+-        autosave_thread.start()
+-    else:
+-        autosave_thread_function(take_screenshot)
++    # Chimera: autosave in the game's thread, at this interaction.
++    autosave_thread_function(take_screenshot)
+ 
+ 
+ ################################################################################
+diff -ruN renpy/renpy/log.py renpy-work/renpy/log.py
+--- renpy/renpy/log.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/log.py	2026-12-16 08:58:43.106137329 -0500
+@@ -108,9 +108,9 @@
+             if base is None:
+                 return False
+ 
+-            fn = os.path.join(base, self.name + ".txt")
++            fn = "/dev/null"
+ 
+-            altfn = os.path.join(tempfile.gettempdir(), "renpy-" + self.name + ".txt")
++            altfn = "/dev/null"
+ 
+             if self.append:
+                 mode = "a"
+diff -ruN renpy/renpy/persistent.py renpy-work/renpy/persistent.py
+--- renpy/renpy/persistent.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/persistent.py	2026-12-16 08:58:43.106862455 -0500
+@@ -611,6 +611,9 @@
+     else:
+         files = [os.path.expanduser("~/.renpy/persistent")]
+ 
++    # Chimera: multi-persistent lives under /user too.
++    files = [os.path.join(renpy.config.savedir, "persistent")]
++
+     # Make the new persistent directory, why not?
+     try:
+         os.makedirs(files[-1])  # type: ignore
+diff -ruN renpy/renpy/savelocation.py renpy-work/renpy/savelocation.py
+--- renpy/renpy/savelocation.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/savelocation.py	2026-12-16 08:58:43.109702026 -0500
+@@ -711,9 +711,8 @@
+ 
+     renpy.loadsave.location = location
+ 
+-    if not renpy.emscripten:
+-        scan_thread = threading.Thread(target=run_scan_thread)
+-        scan_thread.start()
++    # Chimera: no scan thread; init already scanned the locations.
++    scan_thread = None
+ 
+ 
+ def zip_saves():
+diff -ruN renpy/renpy/script.py renpy-work/renpy/script.py
+--- renpy/renpy/script.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy/script.py	2026-12-16 08:58:43.107065321 -0500
+@@ -900,7 +900,10 @@
+                     bad_reduction_name=f"<{fn} transformed rpyc data>",
+                 )
+ 
+-                if not renpy.macapp:
++                # Chimera: /game is the mounted read-only zip and /renpy and
++                # /py a read-only archive; a script without a matching
++                # compiled copy is compiled in memory.
++                if not renpy.macapp and not rpycfn.startswith(("/game/", "/renpy/", "/py/")):
+                     try:
+                         with open(rpycfn, "wb") as f:
+                             self.write_rpyc_header(f)
+diff -ruN renpy/renpy.py renpy-work/renpy.py
+--- renpy/renpy.py	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/renpy.py	2026-12-16 08:58:43.106658392 -0500
+@@ -107,6 +107,9 @@
+ 
+     import renpy # @UnresolvedImport
+ 
++    # Chimera: saves and persistent live in the core's /user memory.
++    return "/user"
++
+     if save_directory is None:
+         save_directory = renpy.config.save_directory
+         save_directory = renpy.exports.fsencode(save_directory) # type: ignore
+@@ -227,7 +230,9 @@
+     if renpy.android:
+         return os.environ['ANDROID_PUBLIC']
+ 
+-    return basedir
++    # Chimera: the log directory exists in the core's memory; the log file
++    # itself goes to /dev/null (renpy/log.py).
++    return "/user/logs"
+ 
+ def predefined_searchpath(commondir):
+     import renpy # @UnresolvedImport
+diff -ruN renpy/src/ffmedia.c renpy-work/src/ffmedia.c
+--- renpy/src/ffmedia.c	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/src/ffmedia.c	2026-12-16 08:58:43.121077429 -0500
+@@ -992,6 +992,8 @@
+  */
+ int media_video_ready(struct MediaState *ms) {
+ 
++	media_read_sync(ms);
++
+ 	int consumed = 0;
+ 	int rv = 0;
+ 
+@@ -1079,6 +1081,8 @@
+ 
+ 	double offset_time = current_time - ms->time_offset;
+ 
++	media_read_sync(ms);
++
+ 	SDL_LockMutex(ms->lock);
+ 
+ #ifndef __EMSCRIPTEN__
+@@ -1428,9 +1432,7 @@
+ 
+ 
+ int media_read_audio(struct MediaState *ms, Uint8 *stream, int len) {
+-#ifdef __EMSCRIPTEN__
+-    media_read_sync(ms);
+-#endif
++	media_read_sync(ms);
+ 
+ 	SDL_LockMutex(ms->lock);
+ 
+@@ -1523,18 +1525,76 @@
+ 	return ms->total_duration;
+ }
+ 
+-void media_start(MediaState *ms) {
+-
+-#ifdef __EMSCRIPTEN__
+-    decode_sync_start(ms);
++static void media_decode_init_threadless(MediaState *ms) {
++    AVFormatContext *ctx = avformat_alloc_context();
++    if (ctx == NULL) {
++        ms->ready = 1;
++        return;
++    }
++    ms->ctx = ctx;
++    AVIOContext *io_context = rwops_open(ms->rwops);
++    if (io_context == NULL) {
++        ms->ready = 1;
++        return;
++    }
++    ctx->pb = io_context;
++    int err = avformat_open_input(&ctx, ms->filename, NULL, NULL);
++    if (err) {
++        avformat_free_context(ctx);
++        ms->ctx = NULL;
++        ms->ready = 1;
++        return;
++    }
++    err = avformat_find_stream_info(ctx, NULL);
++    if (err) {
++        ms->ready = 1;
++        return;
++    }
++    ms->video_stream = -1;
++    ms->audio_stream = -1;
++    for (unsigned int i = 0; i < ctx->nb_streams; i++) {
++        if (ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
++            if (ms->want_video && ms->video_stream == -1)
++                ms->video_stream = i;
++        }
++        if (ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
++            if (ms->audio_stream == -1)
++                ms->audio_stream = i;
++        }
++    }
++    ms->video_context = find_context(ctx, ms->video_stream);
++    ms->audio_context = find_context(ctx, ms->audio_stream);
++    ms->swr = swr_alloc();
++    if (ms->swr == NULL) {
++        ms->ready = 1;
++        return;
++    }
++    if (ms->audio_duration < 0) {
++#if (LIBAVFORMAT_VERSION_MAJOR < 62)
++        if (av_fmt_ctx_get_duration_estimation_method(ctx) != AVFMT_DURATION_FROM_BITRATE) {
+ #else
+-
+-    char buf[1024];
+-
+-	snprintf(buf, 1024, "decode: %s", ms->filename);
+-	SDL_Thread *t = SDL_CreateThread(decode_thread, buf, (void *) ms);
+-	ms->thread = t;
++        if (ctx->duration_estimation_method != AVFMT_DURATION_FROM_BITRATE) {
+ #endif
++            long long duration = ((long long) ctx->duration) * audio_sample_rate;
++            ms->audio_duration = (unsigned int) (duration / AV_TIME_BASE);
++            ms->total_duration = 1.0 * ctx->duration / AV_TIME_BASE;
++            if (ms->audio_duration < 0 || ms->audio_duration > 3600 * audio_sample_rate)
++                ms->audio_duration = -1;
++            ms->audio_duration -= (unsigned int) (ms->skip * audio_sample_rate);
++        } else {
++            ms->audio_duration = -1;
++        }
++    }
++    if (ms->skip != 0.0)
++        av_seek_frame(ctx, -1, (int64_t) (ms->skip * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
++    ms->ready = 1;
++}
++
++void media_start(MediaState *ms) {
++    /* Chimera: one thread. Decode in the game thread as frames are mixed and
++     * read, so no decoder thread runs beside it and a savestate sees all. */
++    media_decode_init_threadless(ms);
++    media_read_sync(ms);
+ }
+ 
+ 
+diff -ruN renpy/src/renpysound_core.c renpy-work/src/renpysound_core.c
+--- renpy/src/renpysound_core.c	2026-05-15 21:14:41.000000000 -0400
++++ renpy-work/src/renpysound_core.c	2026-12-16 08:58:43.114544944 -0500
+@@ -1054,8 +1054,6 @@
+ void RPS_global_pause(int pause) {
+     int i;
+ 
+-    SDL_PauseAudio(pause);
+-
+     for (i = 0; i < num_channels; i++) {
+         if (channels[i].playing) {
+             media_pause(channels[i].playing, pause);
+@@ -1342,11 +1340,9 @@
+ 
+ 
+ 
+-    if (SDL_Init(SDL_INIT_AUDIO)) {
+-        error(SDL_ERROR);
+-        return;
+-    }
+-
++    /* Chimera: no SDL audio device and no audio thread. The spec is filled
++     * in here, and the core pulls one frame's share of samples with
++     * RPS_chimera_mix() at the end of every frame. */
+     audio_spec.freq = freq;
+     audio_spec.format = AUDIO_F32;
+     audio_spec.channels = stereo;
+@@ -1354,15 +1350,8 @@
+     audio_spec.callback = callback;
+     audio_spec.userdata = NULL;
+ 
+-    if (SDL_OpenAudio(&audio_spec, NULL)) {
+-        error(SDL_ERROR);
+-        return;
+-    }
+-
+     media_init(audio_spec.freq, status, equal_mono);
+ 
+-    SDL_PauseAudio(0);
+-
+     linear_fades = linear_fades_;
+ 
+     initialized = 1;
+@@ -1378,16 +1367,10 @@
+ 
+     int i;
+ 
+-    LOCK_AUDIO();
+-    SDL_PauseAudio(1);
+-    UNLOCK_AUDIO();
+-
+     for (i = 0; i < num_channels; i++) {
+         RPS_stop(i);
+     }
+ 
+-    SDL_CloseAudio();
+-
+     num_channels = 0;
+     initialized = 0;
+     error(SUCCESS);
+@@ -1461,6 +1444,11 @@
+ 	media_advance_time();
+ }
+ 
++/* Chimera: mix exactly `frames` stereo frames of float samples now. */
++void RPS_chimera_mix(float *stream, int frames) {
++	callback(NULL, (Uint8 *) stream, frames * 2 * (int) sizeof(float));
++}
++
+ 
+ void RPS_sample_surfaces(PyObject *rgb, PyObject *rgba) {
+     import_renpy__pygame__surface();

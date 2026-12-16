@@ -1,0 +1,837 @@
+diff -ruN sdl2-pristine/src/timer/SDL_timer.c sdl2-work/src/timer/SDL_timer.c
+--- sdl2-pristine/src/timer/SDL_timer.c	2022-01-07 21:29:52.000000000 -0500
++++ sdl2-work/src/timer/SDL_timer.c	2026-12-15 20:24:45.386917443 -0500
+@@ -18,470 +18,94 @@
+      misrepresented as being the original software.
+   3. This notice may not be removed or altered from any source distribution.
+ */
++/* Chimera: timers are pulled by the core at each frame boundary, on the one
++ * thread; no timer thread exists. The table is plain memory of the machine,
++ * so savestates carry it like any other state. */
+ #include "../SDL_internal.h"
+ 
+ #include "SDL_timer.h"
+ #include "SDL_timer_c.h"
+-#include "SDL_atomic.h"
+-#include "SDL_cpuinfo.h"
+-#include "../thread/SDL_systhread.h"
++#include "SDL_stdinc.h"
+ 
+-/* #define DEBUG_TIMERS */
+-
+-#if !defined(__EMSCRIPTEN__) || !SDL_THREADS_DISABLED
+-
+-typedef struct _SDL_Timer
+-{
+-    int timerID;
++#define CHIMERA_MAX_TIMERS 64
++typedef struct {
++    SDL_TimerID id;
+     SDL_TimerCallback callback;
+     void *param;
+     Uint32 interval;
+     Uint32 scheduled;
+-    SDL_atomic_t canceled;
+-    struct _SDL_Timer *next;
+-} SDL_Timer;
+-
+-typedef struct _SDL_TimerMap
+-{
+-    int timerID;
+-    SDL_Timer *timer;
+-    struct _SDL_TimerMap *next;
+-} SDL_TimerMap;
+-
+-/* The timers are kept in a sorted list */
+-typedef struct {
+-    /* Data used by the main thread */
+-    SDL_Thread *thread;
+-    SDL_atomic_t nextID;
+-    SDL_TimerMap *timermap;
+-    SDL_mutex *timermap_lock;
+-
+-    /* Padding to separate cache lines between threads */
+-    char cache_pad[SDL_CACHELINE_SIZE];
+-
+-    /* Data used to communicate with the timer thread */
+-    SDL_SpinLock lock;
+-    SDL_sem *sem;
+-    SDL_Timer *pending;
+-    SDL_Timer *freelist;
+-    SDL_atomic_t active;
+-
+-    /* List of timers - this is only touched by the timer thread */
+-    SDL_Timer *timers;
+-} SDL_TimerData;
+-
+-static SDL_TimerData SDL_timer_data;
+-
+-/* The idea here is that any thread might add a timer, but a single
+- * thread manages the active timer queue, sorted by scheduling time.
+- *
+- * Timers are removed by simply setting a canceled flag
+- */
+-
+-static void
+-SDL_AddTimerInternal(SDL_TimerData *data, SDL_Timer *timer)
+-{
+-    SDL_Timer *prev, *curr;
++    int active;
++} ChimeraTimer;
+ 
+-    prev = NULL;
+-    for (curr = data->timers; curr; prev = curr, curr = curr->next) {
+-        if ((Sint32)(timer->scheduled-curr->scheduled) < 0) {
+-            break;
+-        }
+-    }
+-
+-    /* Insert the timer here! */
+-    if (prev) {
+-        prev->next = timer;
+-    } else {
+-        data->timers = timer;
+-    }
+-    timer->next = curr;
+-}
++static ChimeraTimer chimera_timers[CHIMERA_MAX_TIMERS];
++static SDL_TimerID chimera_next_id = 1;
+ 
+-static int SDLCALL
+-SDL_TimerThread(void *_data)
++int SDL_TimerInit(void)
+ {
+-    SDL_TimerData *data = (SDL_TimerData *)_data;
+-    SDL_Timer *pending;
+-    SDL_Timer *current;
+-    SDL_Timer *freelist_head = NULL;
+-    SDL_Timer *freelist_tail = NULL;
+-    Uint32 tick, now, interval, delay;
+-
+-    /* Threaded timer loop:
+-     *  1. Queue timers added by other threads
+-     *  2. Handle any timers that should dispatch this cycle
+-     *  3. Wait until next dispatch time or new timer arrives
+-     */
+-    for ( ; ; ) {
+-        /* Pending and freelist maintenance */
+-        SDL_AtomicLock(&data->lock);
+-        {
+-            /* Get any timers ready to be queued */
+-            pending = data->pending;
+-            data->pending = NULL;
+-
+-            /* Make any unused timer structures available */
+-            if (freelist_head) {
+-                freelist_tail->next = data->freelist;
+-                data->freelist = freelist_head;
+-            }
+-        }
+-        SDL_AtomicUnlock(&data->lock);
+-
+-        /* Sort the pending timers into our list */
+-        while (pending) {
+-            current = pending;
+-            pending = pending->next;
+-            SDL_AddTimerInternal(data, current);
+-        }
+-        freelist_head = NULL;
+-        freelist_tail = NULL;
+-
+-        /* Check to see if we're still running, after maintenance */
+-        if (!SDL_AtomicGet(&data->active)) {
+-            break;
+-        }
+-
+-        /* Initial delay if there are no timers */
+-        delay = SDL_MUTEX_MAXWAIT;
+-
+-        tick = SDL_GetTicks();
+-
+-        /* Process all the pending timers for this tick */
+-        while (data->timers) {
+-            current = data->timers;
+-
+-            if ((Sint32)(tick-current->scheduled) < 0) {
+-                /* Scheduled for the future, wait a bit */
+-                delay = (current->scheduled - tick);
+-                break;
+-            }
+-
+-            /* We're going to do something with this timer */
+-            data->timers = current->next;
+-
+-            if (SDL_AtomicGet(&current->canceled)) {
+-                interval = 0;
+-            } else {
+-                interval = current->callback(current->interval, current->param);
+-            }
+-
+-            if (interval > 0) {
+-                /* Reschedule this timer */
+-                current->interval = interval;
+-                current->scheduled = tick + interval;
+-                SDL_AddTimerInternal(data, current);
+-            } else {
+-                if (!freelist_head) {
+-                    freelist_head = current;
+-                }
+-                if (freelist_tail) {
+-                    freelist_tail->next = current;
+-                }
+-                freelist_tail = current;
+-
+-                SDL_AtomicSet(&current->canceled, 1);
+-            }
+-        }
+-
+-        /* Adjust the delay based on processing time */
+-        now = SDL_GetTicks();
+-        interval = (now - tick);
+-        if (interval > delay) {
+-            delay = 0;
+-        } else {
+-            delay -= interval;
+-        }
+-
+-        /* Note that each time a timer is added, this will return
+-           immediately, but we process the timers added all at once.
+-           That's okay, it just means we run through the loop a few
+-           extra times.
+-         */
+-        SDL_SemWaitTimeout(data->sem, delay);
+-    }
+     return 0;
+ }
+ 
+-int
+-SDL_TimerInit(void)
++void SDL_TimerQuit(void)
+ {
+-    SDL_TimerData *data = &SDL_timer_data;
+-
+-    if (!SDL_AtomicGet(&data->active)) {
+-        const char *name = "SDLTimer";
+-        data->timermap_lock = SDL_CreateMutex();
+-        if (!data->timermap_lock) {
+-            return -1;
+-        }
+-
+-        data->sem = SDL_CreateSemaphore(0);
+-        if (!data->sem) {
+-            SDL_DestroyMutex(data->timermap_lock);
+-            return -1;
+-        }
+-
+-        SDL_AtomicSet(&data->active, 1);
+-
+-        /* Timer threads use a callback into the app, so we can't set a limited stack size here. */
+-        data->thread = SDL_CreateThreadInternal(SDL_TimerThread, name, 0, data);
+-        if (!data->thread) {
+-            SDL_TimerQuit();
+-            return -1;
+-        }
+-
+-        SDL_AtomicSet(&data->nextID, 1);
++    int i;
++    for (i = 0; i < CHIMERA_MAX_TIMERS; i++) {
++        chimera_timers[i].active = 0;
+     }
+-    return 0;
+ }
+ 
+-void
+-SDL_TimerQuit(void)
++SDL_TimerID SDL_AddTimer(Uint32 interval, SDL_TimerCallback callback, void *param)
+ {
+-    SDL_TimerData *data = &SDL_timer_data;
+-    SDL_Timer *timer;
+-    SDL_TimerMap *entry;
+-
+-    if (SDL_AtomicCAS(&data->active, 1, 0)) {  /* active? Move to inactive. */
+-        /* Shutdown the timer thread */
+-        if (data->thread) {
+-            SDL_SemPost(data->sem);
+-            SDL_WaitThread(data->thread, NULL);
+-            data->thread = NULL;
+-        }
+-
+-        SDL_DestroySemaphore(data->sem);
+-        data->sem = NULL;
+-
+-        /* Clean up the timer entries */
+-        while (data->timers) {
+-            timer = data->timers;
+-            data->timers = timer->next;
+-            SDL_free(timer);
+-        }
+-        while (data->freelist) {
+-            timer = data->freelist;
+-            data->freelist = timer->next;
+-            SDL_free(timer);
+-        }
+-        while (data->timermap) {
+-            entry = data->timermap;
+-            data->timermap = entry->next;
+-            SDL_free(entry);
++    int i;
++    if (interval == 0) return 0;
++    for (i = 0; i < CHIMERA_MAX_TIMERS; i++) {
++        if (!chimera_timers[i].active) {
++            ChimeraTimer *t = &chimera_timers[i];
++            t->id = chimera_next_id++;
++            t->callback = callback;
++            t->param = param;
++            t->interval = interval;
++            t->scheduled = SDL_GetTicks() + interval;
++            t->active = 1;
++            return t->id;
+         }
+-
+-        SDL_DestroyMutex(data->timermap_lock);
+-        data->timermap_lock = NULL;
+     }
+-}
+-
+-SDL_TimerID
+-SDL_AddTimer(Uint32 interval, SDL_TimerCallback callback, void *param)
+-{
+-    SDL_TimerData *data = &SDL_timer_data;
+-    SDL_Timer *timer;
+-    SDL_TimerMap *entry;
+-
+-    SDL_AtomicLock(&data->lock);
+-    if (!SDL_AtomicGet(&data->active)) {
+-        if (SDL_TimerInit() < 0) {
+-            SDL_AtomicUnlock(&data->lock);
+-            return 0;
+-        }
+-    }
+-
+-    timer = data->freelist;
+-    if (timer) {
+-        data->freelist = timer->next;
+-    }
+-    SDL_AtomicUnlock(&data->lock);
+-
+-    if (timer) {
+-        SDL_RemoveTimer(timer->timerID);
+-    } else {
+-        timer = (SDL_Timer *)SDL_malloc(sizeof(*timer));
+-        if (!timer) {
+-            SDL_OutOfMemory();
+-            return 0;
+-        }
+-    }
+-    timer->timerID = SDL_AtomicIncRef(&data->nextID);
+-    timer->callback = callback;
+-    timer->param = param;
+-    timer->interval = interval;
+-    timer->scheduled = SDL_GetTicks() + interval;
+-    SDL_AtomicSet(&timer->canceled, 0);
+-
+-    entry = (SDL_TimerMap *)SDL_malloc(sizeof(*entry));
+-    if (!entry) {
+-        SDL_free(timer);
+-        SDL_OutOfMemory();
+-        return 0;
+-    }
+-    entry->timer = timer;
+-    entry->timerID = timer->timerID;
+-
+-    SDL_LockMutex(data->timermap_lock);
+-    entry->next = data->timermap;
+-    data->timermap = entry;
+-    SDL_UnlockMutex(data->timermap_lock);
+-
+-    /* Add the timer to the pending list for the timer thread */
+-    SDL_AtomicLock(&data->lock);
+-    timer->next = data->pending;
+-    data->pending = timer;
+-    SDL_AtomicUnlock(&data->lock);
+-
+-    /* Wake up the timer thread if necessary */
+-    SDL_SemPost(data->sem);
+-
+-    return entry->timerID;
+-}
+-
+-SDL_bool
+-SDL_RemoveTimer(SDL_TimerID id)
+-{
+-    SDL_TimerData *data = &SDL_timer_data;
+-    SDL_TimerMap *prev, *entry;
+-    SDL_bool canceled = SDL_FALSE;
+-
+-    /* Find the timer */
+-    SDL_LockMutex(data->timermap_lock);
+-    prev = NULL;
+-    for (entry = data->timermap; entry; prev = entry, entry = entry->next) {
+-        if (entry->timerID == id) {
+-            if (prev) {
+-                prev->next = entry->next;
+-            } else {
+-                data->timermap = entry->next;
+-            }
+-            break;
+-        }
+-    }
+-    SDL_UnlockMutex(data->timermap_lock);
+-
+-    if (entry) {
+-        if (!SDL_AtomicGet(&entry->timer->canceled)) {
+-            SDL_AtomicSet(&entry->timer->canceled, 1);
+-            canceled = SDL_TRUE;
+-        }
+-        SDL_free(entry);
+-    }
+-    return canceled;
+-}
+-
+-#else
+-
+-#include <emscripten/emscripten.h>
+-
+-typedef struct _SDL_TimerMap
+-{
+-    int timerID;
+-    int timeoutID;
+-    struct _SDL_TimerMap *next;
+-} SDL_TimerMap;
+-
+-typedef struct {
+-    int nextID;
+-    SDL_TimerMap *timermap;
+-} SDL_TimerData;
+-
+-static SDL_TimerData SDL_timer_data;
+-
+-static void
+-SDL_Emscripten_TimerHelper(SDL_TimerMap *entry, Uint32 interval, SDL_TimerCallback callback, void *param)
+-{
+-    Uint32 new_timeout;
+-
+-    new_timeout = callback(interval, param);
+-
+-    if (new_timeout != 0) {
+-        entry->timeoutID = EM_ASM_INT({
+-            return Browser.safeSetTimeout(function() {
+-                dynCall('viiii', $0, [$1, $2, $3, $4]);
+-            }, $2);
+-        }, &SDL_Emscripten_TimerHelper, entry, interval, callback, param);
+-    }
+-}
+-
+-int
+-SDL_TimerInit(void)
+-{
++    SDL_OutOfMemory();
+     return 0;
+ }
+ 
+-void
+-SDL_TimerQuit(void)
++SDL_bool SDL_RemoveTimer(SDL_TimerID id)
+ {
+-    SDL_TimerData *data = &SDL_timer_data;
+-    SDL_TimerMap *entry;
+-
+-    while (data->timermap) {
+-        entry = data->timermap;
+-        data->timermap = entry->next;
+-        SDL_free(entry);
+-    }
+-}
+-
+-SDL_TimerID
+-SDL_AddTimer(Uint32 interval, SDL_TimerCallback callback, void *param)
+-{
+-    SDL_TimerData *data = &SDL_timer_data;
+-    SDL_TimerMap *entry;
+-
+-    entry = (SDL_TimerMap *)SDL_malloc(sizeof(*entry));
+-    if (!entry) {
+-        SDL_OutOfMemory();
+-        return 0;
++    int i;
++    for (i = 0; i < CHIMERA_MAX_TIMERS; i++) {
++        if (chimera_timers[i].active && chimera_timers[i].id == id) {
++            chimera_timers[i].active = 0;
++            return SDL_TRUE;
++        }
+     }
+-    entry->timerID = ++data->nextID;
+-
+-    entry->timeoutID = EM_ASM_INT({
+-        return Browser.safeSetTimeout(function() {
+-            dynCall('viiii', $0, [$1, $2, $3, $4]);
+-        }, $2);
+-    }, &SDL_Emscripten_TimerHelper, entry, interval, callback, param);
+-
+-    entry->next = data->timermap;
+-    data->timermap = entry;
+-
+-    return entry->timerID;
++    return SDL_FALSE;
+ }
+ 
+-SDL_bool
+-SDL_RemoveTimer(SDL_TimerID id)
++/* called by the core at the start of each frame, after the clock advances */
++void SDL_ChimeraTimerTick(void)
+ {
+-    SDL_TimerData *data = &SDL_timer_data;
+-    SDL_TimerMap *prev, *entry;
+-
+-    /* Find the timer */
+-    prev = NULL;
+-    for (entry = data->timermap; entry; prev = entry, entry = entry->next) {
+-        if (entry->timerID == id) {
+-            if (prev) {
+-                prev->next = entry->next;
+-            } else {
+-                data->timermap = entry->next;
+-            }
+-            break;
++    int i;
++    Uint32 now = SDL_GetTicks();
++    for (i = 0; i < CHIMERA_MAX_TIMERS; i++) {
++        ChimeraTimer *t = &chimera_timers[i];
++        int again;
++        if (!t->active) continue;
++        if ((Sint32)(now - t->scheduled) < 0) continue;
++        again = (int)t->callback(t->interval, t->param);
++        if (!t->active) continue; /* removed by its own callback */
++        if (again > 0) {
++            t->interval = (Uint32)again;
++            t->scheduled = now + (Uint32)again;
++        } else {
++            t->active = 0;
+         }
+     }
+-
+-    if (entry) {
+-        EM_ASM_({
+-            window.clearTimeout($0);
+-        }, entry->timeoutID);
+-        SDL_free(entry);
+-
+-        return SDL_TRUE;
+-    }
+-    return SDL_FALSE;
+ }
+ 
+-#endif
+-
+ /* This is a legacy support function; SDL_GetTicks() returns a Uint32,
+    which wraps back to zero every ~49 days. The newer SDL_GetTicks64()
+    doesn't have this problem, so we just wrap that function and clamp to
+diff -ruN sdl2-pristine/src/video/SDL_video.c sdl2-work/src/video/SDL_video.c
+--- sdl2-pristine/src/video/SDL_video.c	2022-01-07 21:29:52.000000000 -0500
++++ sdl2-work/src/video/SDL_video.c	2026-12-15 20:24:45.392188590 -0500
+@@ -29,6 +29,9 @@
+ #include "SDL_pixels_c.h"
+ #include "SDL_rect_c.h"
+ #include "../events/SDL_events_c.h"
++#include "../events/SDL_keyboard_c.h"
++#include "../events/SDL_mouse_c.h"
++#include "../events/SDL_windowevents_c.h"
+ #include "../timer/SDL_timer_c.h"
+ 
+ #include "SDL_syswm.h"
+@@ -4705,4 +4708,50 @@
+     }
+ }
+ 
++
++
++/* ---- Chimera: input from the core's frame script ----------------------- */
++/* These go through SDL's own event queues, so the keyboard and mouse state
++ * (modifiers, button mask, position) is the same as a desktop's. */
++void SDL_ChimeraKey(int down, int scancode, const char *text)
++{
++    SDL_SendKeyboardKey(down ? SDL_PRESSED : SDL_RELEASED, (SDL_Scancode)scancode);
++    if (down && text && *text) {
++        SDL_SendKeyboardText(text);
++    }
++}
++
++void SDL_ChimeraMouseMove(int x, int y)
++{
++    SDL_Window *w = _this ? _this->windows : NULL;
++    if (w) SDL_SendMouseMotion(w, 0, 0, x, y);
++}
++
++void SDL_ChimeraMouseButton(int button, int down)
++{
++    SDL_Window *w = _this ? _this->windows : NULL;
++    if (w) SDL_SendMouseButton(w, 0, down ? SDL_PRESSED : SDL_RELEASED, (Uint8)button);
++}
++
++void SDL_ChimeraMouseWheel(int y)
++{
++    SDL_Window *w = _this ? _this->windows : NULL;
++    if (w) SDL_SendMouseWheel(w, 0, 0.0f, (float)y, SDL_MOUSEWHEEL_NORMAL);
++}
++
++void SDL_ChimeraFocus(void)
++{
++    SDL_Window *w = _this ? _this->windows : NULL;
++    if (!w) return;
++    SDL_SetKeyboardFocus(w);
++    SDL_SetMouseFocus(w);
++    SDL_SendWindowEvent(w, SDL_WINDOWEVENT_ENTER, 0, 0);
++    SDL_SendWindowEvent(w, SDL_WINDOWEVENT_FOCUS_GAINED, 0, 0);
++}
++
++void SDL_ChimeraMousePosition(int *x, int *y)
++{
++    SDL_GetMouseState(x, y);
++}
++
+ /* vi: set ts=4 sw=4 expandtab: */
+diff -ruN sdl2-pristine/src/video/dummy/SDL_nullvideo.c sdl2-work/src/video/dummy/SDL_nullvideo.c
+--- sdl2-pristine/src/video/dummy/SDL_nullvideo.c	2022-01-07 21:29:52.000000000 -0500
++++ sdl2-work/src/video/dummy/SDL_nullvideo.c	2026-12-15 20:24:45.383156856 -0500
+@@ -18,25 +18,12 @@
+      misrepresented as being the original software.
+   3. This notice may not be removed or altered from any source distribution.
+ */
++/* Chimera: the dummy video driver, with an OpenGL context from Mesa OSMesa
++ * (Mesa's llvmpipe, compiled into the core) and nothing of a desktop. */
+ #include "../../SDL_internal.h"
+ 
+ #if SDL_VIDEO_DRIVER_DUMMY
+ 
+-/* Dummy SDL video driver implementation; this is just enough to make an
+- *  SDL-based application THINK it's got a working video driver, for
+- *  applications that call SDL_Init(SDL_INIT_VIDEO) when they don't need it,
+- *  and also for use as a collection of stubs when porting SDL to a new
+- *  platform for which you haven't yet written a valid video driver.
+- *
+- * This is also a great way to determine bottlenecks: if you think that SDL
+- *  is a performance problem for a given platform, enable this driver, and
+- *  then see if your application runs faster without video overhead.
+- *
+- * Initial work by Ryan C. Gordon (icculus@icculus.org). A good portion
+- *  of this was cut-and-pasted from Stephane Peter's work in the AAlib
+- *  SDL video driver.  Renamed to "DUMMY" by Sam Lantinga.
+- */
+-
+ #include "SDL_video.h"
+ #include "SDL_mouse.h"
+ #include "../SDL_sysvideo.h"
+@@ -47,6 +34,35 @@
+ #include "SDL_nullevents_c.h"
+ #include "SDL_nullframebuffer_c.h"
+ 
++#include <stdlib.h>
++#include <string.h>
++
++/* OSMesa prototypes: declaring them here avoids needing Mesa's headers when
++ * SDL is built (Mesa is linked into the core later). */
++typedef struct OSMesaContextRec *OSMesaContext;
++extern OSMesaContext OSMesaCreateContextAttribs(const int *attribList, OSMesaContext sharelist);
++extern void OSMesaDestroyContext(OSMesaContext ctx);
++extern int OSMesaMakeCurrent(OSMesaContext ctx, void *buffer, unsigned int type, int width, int height);
++extern void *OSMesaGetProcAddress(const char *funcName);
++
++#define CHIMERA_GL_RGBA 0x1908
++#define CHIMERA_GL_UNSIGNED_BYTE 0x1401
++#define CHIMERA_OSMESA_FORMAT 0x22
++#define CHIMERA_OSMESA_DEPTH_BITS 0x30
++#define CHIMERA_OSMESA_STENCIL_BITS 0x31
++#define CHIMERA_OSMESA_PROFILE 0x33
++#define CHIMERA_OSMESA_COMPAT_PROFILE 0x35
++#define CHIMERA_OSMESA_CORE_PROFILE 0x34
++#define CHIMERA_OSMESA_CONTEXT_MAJOR_VERSION 0x36
++#define CHIMERA_OSMESA_CONTEXT_MINOR_VERSION 0x37
++
++typedef struct {
++    OSMesaContext ctx;
++    unsigned char *buf;
++    int w, h;
++    int interval;
++} ChimeraGLContext;
++
+ #define DUMMYVID_DRIVER_NAME "dummy"
+ 
+ /* Initialization/Query functions */
+@@ -54,16 +70,120 @@
+ static int DUMMY_SetDisplayMode(_THIS, SDL_VideoDisplay * display, SDL_DisplayMode * mode);
+ static void DUMMY_VideoQuit(_THIS);
+ 
+-/* DUMMY driver bootstrap functions */
++static int DUMMY_GL_LoadLibrary(_THIS, const char *path)
++{
++    (void)_this; (void)path;
++    return 0;
++}
++
++static void *DUMMY_GL_GetProcAddress(_THIS, const char *proc)
++{
++    (void)_this;
++    return OSMesaGetProcAddress(proc);
++}
++
++static void DUMMY_GL_UnloadLibrary(_THIS)
++{
++    (void)_this;
++}
++
++static SDL_GLContext DUMMY_GL_CreateContext(_THIS, SDL_Window *window)
++{
++    ChimeraGLContext *c;
++    int w = window->w, h = window->h;
++    /* Compatibility profile: Ren'Py's GL2 renderer writes GLSL 120. */
++    int attribs[] = {
++        CHIMERA_OSMESA_FORMAT, CHIMERA_GL_RGBA,
++        CHIMERA_OSMESA_DEPTH_BITS, 24,
++        CHIMERA_OSMESA_STENCIL_BITS, 8,
++        CHIMERA_OSMESA_PROFILE, CHIMERA_OSMESA_COMPAT_PROFILE,
++        CHIMERA_OSMESA_CONTEXT_MAJOR_VERSION, 2,
++        CHIMERA_OSMESA_CONTEXT_MINOR_VERSION, 1,
++        0
++    };
++    (void)_this;
++    if (w < 1) w = 1;
++    if (h < 1) h = 1;
++    c = (ChimeraGLContext *)SDL_calloc(1, sizeof(*c));
++    if (!c) { SDL_OutOfMemory(); return NULL; }
++    c->buf = (unsigned char *)SDL_calloc((size_t)w * (size_t)h, 4);
++    if (!c->buf) { SDL_free(c); SDL_OutOfMemory(); return NULL; }
++    c->ctx = OSMesaCreateContextAttribs(attribs, NULL);
++    if (!c->ctx) {
++        SDL_free(c->buf); SDL_free(c);
++        SDL_SetError("OSMesa could not create a GL context");
++        return NULL;
++    }
++    c->w = w; c->h = h;
++    if (!OSMesaMakeCurrent(c->ctx, c->buf, CHIMERA_GL_UNSIGNED_BYTE, w, h)) {
++        OSMesaDestroyContext(c->ctx);
++        SDL_free(c->buf); SDL_free(c);
++        SDL_SetError("OSMesa could not make its context current");
++        return NULL;
++    }
++    return (SDL_GLContext)c;
++}
++
++static int DUMMY_GL_MakeCurrent(_THIS, SDL_Window *window, SDL_GLContext context)
++{
++    ChimeraGLContext *c = (ChimeraGLContext *)context;
++    (void)_this; (void)window;
++    if (!c) {
++        return 0;
++    }
++    if (!OSMesaMakeCurrent(c->ctx, c->buf, CHIMERA_GL_UNSIGNED_BYTE, c->w, c->h)) {
++        SDL_SetError("OSMesa could not make its context current");
++        return -1;
++    }
++    return 0;
++}
++
++static void DUMMY_GL_GetDrawableSize(_THIS, SDL_Window *window, int *w, int *h)
++{
++    ChimeraGLContext *c = (ChimeraGLContext *)SDL_GL_GetCurrentContext();
++    (void)_this;
++    if (c) { *w = c->w; *h = c->h; }
++    else { *w = window->w; *h = window->h; }
++}
++
++static int DUMMY_GL_SetSwapInterval(_THIS, int interval)
++{
++    ChimeraGLContext *c = (ChimeraGLContext *)SDL_GL_GetCurrentContext();
++    (void)_this;
++    if (c) c->interval = interval;
++    return 0;
++}
++
++static int DUMMY_GL_GetSwapInterval(_THIS)
++{
++    ChimeraGLContext *c = (ChimeraGLContext *)SDL_GL_GetCurrentContext();
++    (void)_this;
++    return c ? c->interval : 0;
++}
++
++static int DUMMY_GL_SwapWindow(_THIS, SDL_Window *window)
++{
++    (void)_this; (void)window;
++    return 0;
++}
++
++static void DUMMY_GL_DeleteContext(_THIS, SDL_GLContext context)
++{
++    ChimeraGLContext *c = (ChimeraGLContext *)context;
++    (void)_this;
++    if (!c) return;
++    if (c->ctx) OSMesaDestroyContext(c->ctx);
++    SDL_free(c->buf);
++    SDL_free(c);
++}
+ 
+ static int
+ DUMMY_Available(void)
+ {
+     const char *envr = SDL_getenv("SDL_VIDEODRIVER");
+-    if ((envr) && (SDL_strcmp(envr, DUMMYVID_DRIVER_NAME) == 0)) {
++    if (!envr || !*envr || SDL_strcmp(envr, DUMMYVID_DRIVER_NAME) == 0) {
+         return (1);
+     }
+-
+     return (0);
+ }
+ 
+@@ -78,6 +198,7 @@
+ {
+     SDL_VideoDevice *device;
+ 
++    (void)devindex;
+     if (!DUMMY_Available()) {
+         return (0);
+     }
+@@ -99,6 +220,17 @@
+     device->UpdateWindowFramebuffer = SDL_DUMMY_UpdateWindowFramebuffer;
+     device->DestroyWindowFramebuffer = SDL_DUMMY_DestroyWindowFramebuffer;
+ 
++    device->GL_LoadLibrary = DUMMY_GL_LoadLibrary;
++    device->GL_GetProcAddress = DUMMY_GL_GetProcAddress;
++    device->GL_UnloadLibrary = DUMMY_GL_UnloadLibrary;
++    device->GL_CreateContext = DUMMY_GL_CreateContext;
++    device->GL_MakeCurrent = DUMMY_GL_MakeCurrent;
++    device->GL_GetDrawableSize = DUMMY_GL_GetDrawableSize;
++    device->GL_SetSwapInterval = DUMMY_GL_SetSwapInterval;
++    device->GL_GetSwapInterval = DUMMY_GL_GetSwapInterval;
++    device->GL_SwapWindow = DUMMY_GL_SwapWindow;
++    device->GL_DeleteContext = DUMMY_GL_DeleteContext;
++
+     device->free = DUMMY_DeleteDevice;
+ 
+     return device;
+@@ -118,9 +250,9 @@
+     /* Use a fake 32-bpp desktop mode */
+     SDL_zero(mode);
+     mode.format = SDL_PIXELFORMAT_RGB888;
+-    mode.w = 1024;
+-    mode.h = 768;
+-    mode.refresh_rate = 0;
++    mode.w = 1920;
++    mode.h = 1080;
++    mode.refresh_rate = 60;
+     mode.driverdata = NULL;
+     if (SDL_AddBasicVideoDisplay(&mode) < 0) {
+         return -1;
+@@ -135,12 +267,14 @@
+ static int
+ DUMMY_SetDisplayMode(_THIS, SDL_VideoDisplay * display, SDL_DisplayMode * mode)
+ {
++    (void)_this; (void)display; (void)mode;
+     return 0;
+ }
+ 
+ void
+ DUMMY_VideoQuit(_THIS)
+ {
++    (void)_this;
+ }
+ 
+ #endif /* SDL_VIDEO_DRIVER_DUMMY */
