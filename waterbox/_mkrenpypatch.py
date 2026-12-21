@@ -545,6 +545,23 @@ edit("src/ffmedia.c",
 \tSDL_LockMutex(ms->lock);
 """)
 
+# ---- Ren'Py <= 8.4 loader API kept for older 8.x games --------------------
+edit("renpy/loader.py",
+"""def listdirfiles(common=True, game=True):
+""",
+"""def cleardirfiles():
+    \"\"\"
+    Clears the file lists when the game has changed (the Ren'Py 8.0-8.4
+    loader API, kept for games that call it).
+    \"\"\"
+
+    game_files.clear()
+    common_files.clear()
+
+
+def listdirfiles(common=True, game=True):
+""")
+
 subprocess.run(["diff", "-ruN", os.path.basename(orig), os.path.basename(work)],
                cwd=os.path.dirname(os.path.abspath(orig)), check=False,
                stdout=open(out, "w"))

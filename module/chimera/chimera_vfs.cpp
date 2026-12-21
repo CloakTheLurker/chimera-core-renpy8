@@ -1,8 +1,8 @@
 /* chimera_vfs.cpp - the core's virtual disk and the machine's clock and
  * entropy, as the C library calls the guest makes.
  *
- * /game is the project's zip, read through the host descriptor Chimera
- * mounted (never extracted into memory); /renpy and /py are the runtime
+ * /game is the game/ folder of the project's zip, read through the host
+ * descriptor Chimera mounted (never extracted into memory); /renpy and /py are the runtime
  * archive built into the core; /user, /tmp and an overlay on /renpy are
  * memory nodes, so what a game writes is in the machine's state; /dev/null
  * discards and /dev/urandom is the splitmix stream in the state.
@@ -290,14 +290,44 @@ static int parse_zip(int fd, ZipEntry **out_entries, uint32_t *out_count)
 		free(cd);
 		return 0;
 	}
+	/* Find the game directory the archive carries. A zip of just the game
+	 * folder has game/ at the top (or its entries at the top, as the
+	 * hand-written movie test writes it). A released Ren'Py game zip wraps
+	 * that folder in one top-level directory named for the game, with the
+	 * engine and launchers beside it; /game is <top>/game/ in that case,
+	 * and everything else in the archive is left out of the virtual disk. */
+	std::string game_prefix;
+	uint32_t pos = 0;
+	for (uint32_t i = 0; i < count && pos + 46 <= cdsize; i++) {
+		if (rd32(cd + pos) != 0x02014b50u)
+			break;
+		uint32_t nlen = rd16(cd + pos + 28);
+		uint32_t elen = rd16(cd + pos + 30);
+		uint32_t clen = rd16(cd + pos + 32);
+		if (pos + 46 + nlen + elen + clen > cdsize)
+			break;
+		const uint8_t *name = cd + pos + 46;
+		pos += 46 + nlen + elen + clen;
+		if (nlen >= 5 && memcmp(name, "game/", 5) == 0) {
+			game_prefix.assign("game/", 5);
+			break;
+		}
+		if (game_prefix.empty()) {
+			const uint8_t *slash = (const uint8_t *)memchr(name, '/', nlen);
+			if (slash && slash > name) {
+				size_t at = (size_t)(slash - name) + 1;
+				if (nlen >= at + 5 && memcmp(name + at, "game/", 5) == 0)
+					game_prefix.assign((const char *)name, at + 5);
+			}
+		}
+	}
 	ZipEntry *ents = (ZipEntry *)calloc(count ? count : 1, sizeof(ZipEntry));
 	if (!ents) {
 		free(cd);
 		return 0;
 	}
 	uint32_t n = 0;
-	uint32_t pos = 0;
-	int have_game_prefix = 0;
+	pos = 0;
 	for (uint32_t i = 0; i < count && pos + 46 <= cdsize; i++) {
 		if (rd32(cd + pos) != 0x02014b50u)
 			break;
@@ -313,41 +343,33 @@ static int parse_zip(int fd, ZipEntry **out_entries, uint32_t *out_count)
 			break;
 		const char *name = (const char *)(cd + pos + 46);
 		(void)flags;
-		if (nlen >= 5 && memcmp(name, "game/", 5) == 0)
-			have_game_prefix = 1;
 		pos += 46 + nlen + elen + clen;
 		if (nlen == 0 || name[nlen - 1] == '/')
+			continue;
+		size_t start = 0;
+		if (!game_prefix.empty()) {
+			if (nlen <= game_prefix.size() || memcmp(name, game_prefix.data(), game_prefix.size()) != 0)
+				continue;
+			start = game_prefix.size();
+		}
+		size_t keep = nlen - start;
+		if (keep == 0)
 			continue;
 		ents[n].method = method;
 		ents[n].lho = lho;
 		ents[n].csize = csize;
 		ents[n].usize = usize;
 		ents[n].data_off = 0;
-		ents[n].name = (char *)malloc(nlen + 1);
+		ents[n].name = (char *)malloc(keep + 1);
 		if (!ents[n].name) {
 			free(cd);
 			return 0;
 		}
-		memcpy(ents[n].name, name, nlen);
-		ents[n].name[nlen] = 0;
+		memcpy(ents[n].name, name + start, keep);
+		ents[n].name[keep] = 0;
 		n++;
 	}
 	free(cd);
-	if (have_game_prefix) {
-		uint32_t w = 0;
-		for (uint32_t i = 0; i < n; i++) {
-			if (strncmp(ents[i].name, "game/", 5) == 0) {
-				memmove(ents[i].name, ents[i].name + 5, strlen(ents[i].name + 5) + 1);
-				if (ents[i].name[0])
-					ents[w++] = ents[i];
-				else
-					free(ents[i].name);
-			} else {
-				free(ents[i].name);
-			}
-		}
-		n = w;
-	}
 	for (uint32_t i = 0; i < n; i++) {
 		uint8_t lh[30];
 		if (host_pread(fd, lh, 30, (int64_t)ents[i].lho) == 30 && rd32(lh) == 0x04034b50u) {
@@ -1411,6 +1433,89 @@ static int payload_find(const uint8_t *p, size_t n, const uint8_t *pat, size_t p
 	return -1;
 }
 
+/* Python 2 pickles write str values as BINSTRING/SHORT_BINSTRING (T/U).
+ * Ren'Py 8.0-8.4 still used Python 2's protocol 2 for Python 3 pickles, where
+ * str is BINUNICODE (X) and bytes go through _codecs.encode; only the Python 2
+ * string opcodes make an RPC2 script a Ren'Py 7.x one. Walk the protocol-2
+ * opcodes so bytes inside string arguments are not mistaken for opcodes. */
+static int payload_is_python2(const uint8_t *p, size_t n)
+{
+	if (n < 3 || p[0] != 0x80 || p[1] != 0x02)
+		return 0;
+	size_t i = 2;
+	while (i < n) {
+		uint8_t op = p[i++];
+		size_t skip = 0;
+		switch (op) {
+		case 0x80: case 0x82: case 0x68: case 0x71: case 0x4b: /* PROTO EXT1 BINGET BINPUT BININT1 */
+			skip = 1;
+			break;
+		case 0x83: case 0x4d: /* EXT2 BININT2 */
+			skip = 2;
+			break;
+		case 0x84: case 0x4a: case 0x6a: case 0x72: /* EXT4 BININT LONG_BINGET LONG_BINPUT */
+			skip = 4;
+			break;
+		case 0x47: /* BINFLOAT */
+			skip = 8;
+			break;
+		case 0x54: case 0x55: /* BINSTRING, SHORT_BINSTRING: Python 2 str */
+			return 1;
+		case 0x58: case 0x8b: { /* BINUNICODE, LONG4 */
+			if (i + 4 > n)
+				return 0;
+			uint32_t len = rd32(p + i);
+			if (len > n - i - 4)
+				return 0;
+			skip = 4 + (size_t)len;
+			break;
+		}
+		case 0x8a: { /* LONG1 */
+			if (i >= n)
+				return 0;
+			skip = 1 + (size_t)p[i];
+			break;
+		}
+		case 0x46: case 0x49: case 0x4c: case 0x50:
+		case 0x53: case 0x56: case 0x67: case 0x70: { /* newline-terminated argument */
+			const uint8_t *nl = (const uint8_t *)memchr(p + i, '\n', n - i);
+			if (!nl)
+				return 0;
+			if (op == 0x53) /* STRING: Python 2 str */
+				return 1;
+			i = (size_t)(nl - p) + 1;
+			continue;
+		}
+		case 0x63: case 0x69: { /* GLOBAL, INST: two newline-terminated strings */
+			for (int k = 0; k < 2; k++) {
+				const uint8_t *nl = (const uint8_t *)memchr(p + i, '\n', n - i);
+				if (!nl)
+					return 0;
+				i = (size_t)(nl - p) + 1;
+			}
+			continue;
+		}
+		case 0x81: case 0x85: case 0x86: case 0x87: case 0x88: case 0x89:
+		case 0x4e: case 0x5d: case 0x61: case 0x65: case 0x6c: case 0x29:
+		case 0x74: case 0x7d: case 0x64: case 0x73: case 0x75: case 0x30:
+		case 0x32: case 0x28: case 0x31: case 0x52: case 0x62: case 0x6f:
+		case 0x51: /* NEWOBJ TUPLE1-3 NEWTRUE NEWFALSE NONE EMPTY_LIST APPEND
+			    * APPENDS LIST EMPTY_TUPLE TUPLE EMPTY_DICT DICT SETITEM
+			    * SETITEMS POP DUP MARK POP_MARK REDUCE BUILD OBJ BINPERSID */
+			skip = 0;
+			break;
+		case 0x2e: /* STOP */
+			return 0;
+		default:
+			return 0;
+		}
+		if (skip > n - i)
+			return 0;
+		i += skip;
+	}
+	return 0;
+}
+
 static int payload_is_86(const uint8_t *p, size_t n)
 {
 	static const uint8_t k1[] = {0x8c, 0x0b, 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's'};
@@ -1465,7 +1570,7 @@ int chimera_vfs_scan_generation(char *err, size_t errsz)
 						if (r == Z_OK) {
 							/* Python 2 pickles with protocol 2 (Ren'Py 7.x);
 							 * Python 3 with protocol 5 (Ren'Py 8.x) */
-							if (dlen >= 2 && out[0] == 0x80 && out[1] == 0x02)
+							if (dlen >= 2 && out[0] == 0x80 && out[1] == 0x02 && payload_is_python2(out, (size_t)dlen))
 								old_game = 1;
 							if (payload_is_86(out, dlen))
 								new_game = 1;

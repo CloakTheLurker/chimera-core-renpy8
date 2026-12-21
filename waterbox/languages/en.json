@@ -1,9 +1,9 @@
 {
   "texts": {
     "error.already_running": "The machine is already running.",
-    "error.game_init_failed": "Ren'Py could not start this game. Is it a Ren'Py 8.5 game's game folder, zipped with game/ at the top?",
+    "error.game_init_failed": "Ren'Py could not start this game. Is it a Ren'Py 8.5 game's zip, with game/ at its top or inside one top-level folder?",
     "error.game_not_opened": "The game's zip (%1) could not be opened.",
-    "error.game_not_zip": "The game file %1 is not a zip file. Zip the game folder (game/ inside it) and open the .zip.",
+    "error.game_not_zip": "The game file %1 is not a zip file. Use the game's .zip as released, or zip the game/ folder inside it.",
     "error.no_game": "No Ren'Py game zip was given to the project.",
     "error.no_picture_memory": "The core could not reserve its picture buffer.",
     "error.no_scripts": "This zip holds no Ren'Py scripts (.rpyc or .rpymc): a Ren'Py game's game/ folder has them.",
@@ -20,7 +20,7 @@
     "setting.starttime": "Starting Clock",
     "setting.starttime.about": "The date and time the game reads (Python's time and date functions) when it starts, in seconds since 1970 (Unix time), in UTC; it then runs with the frames. The default is the first of January 2000. This is a setting, and not your computer's clock, so that a movie plays back the same on any day. It is part of the machine, so a movie needs the same value.",
     "slot.game": "Game",
-    "slot.game.help": "The game's folder as a zip: the game/ directory (with its .rpyc scripts, .rpa archives, images and sound) is at the top of the zip, as Ren'Py's own game folder is. The zip is read where it is; the game's files are never copied into the machine's memory or written to disk.",
+    "slot.game.help": "The game's .zip as Ren'Py ships it: one top-level folder with the game/ directory (with its .rpyc scripts, .rpa archives, images and sound) beside the engine, or the game/ directory at the top of the zip. The core mounts only game/ as /game and ignores the rest. The zip is read where it is; it is never modified, and its files are never copied into the machine's memory or written to disk.",
     "slot.savedata": "Save data",
     "slot.savedata.help": "What the game keeps in its user folder (saves, persistent and other preferences), as Emulator > Export Save Data wrote it: each file under its own name, or the .zip the export makes of several. They are put in the user folder before the game starts, so the game finds them as its own. Files in folders of the export go back in those folders only from the .zip."
   }

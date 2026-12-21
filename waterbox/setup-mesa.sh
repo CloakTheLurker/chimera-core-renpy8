@@ -32,6 +32,9 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/
 if [ -z "${BISON_PKGDATADIR:-}" ] && [ -d "$HOME/.local/share/bison" ]; then
 	export BISON_PKGDATADIR="$HOME/.local/share/bison"
 fi
+if [ -z "${M4:-}" ] && command -v m4 >/dev/null 2>&1; then
+	export M4="$(command -v m4)"
+fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -230,7 +233,7 @@ needs_exe_wrapper = true
 
 [built-in options]
 c_args = ['-DCHIMERA_PINNED_CPU', '-mcmodel=large', '-mstack-protector-guard=global', '-fno-stack-protector', '-fno-pic', '-fno-pie', '-fcf-protection=none', '-idirafter', '$uapi']
-cpp_args = ['-DCHIMERA_PINNED_CPU', '-mcmodel=large', '-mstack-protector-guard=global', '-fno-stack-protector', '-fno-pic', '-fno-pie', '-fcf-protection=none', '-fexceptions', '-I$sr/include/c++/$gccver', '-I$sr/include/c++/$gccver/x86_64-linux-musl', '-idirafter', '$uapi']
+cpp_args = ['-DCHIMERA_PINNED_CPU', '-mcmodel=large', '-mstack-protector-guard=global', '-fno-stack-protector', '-fno-pic', '-fno-pie', '-fcf-protection=none', '-fexceptions', '-isystem', '$sr/include/c++/$gccver', '-isystem', '$sr/include/c++/$gccver/x86_64-linux-musl', '-idirafter', '$uapi']
 EOF
 	setup_args="--cross-file $mesa/guest-cross.ini"
 fi

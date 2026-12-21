@@ -835,3 +835,29 @@ diff -ruN sdl2-pristine/src/video/dummy/SDL_nullvideo.c sdl2-work/src/video/dumm
  }
  
  #endif /* SDL_VIDEO_DRIVER_DUMMY */
+diff -ruN sdl2-pristine/src/stdlib/SDL_iconv.c sdl2-work/src/stdlib/SDL_iconv.c
+--- sdl2-pristine/src/stdlib/SDL_iconv.c
++++ sdl2-work/src/stdlib/SDL_iconv.c
+@@ -42,6 +42,7 @@
+    If we get this wrong, it's just a warning, so no big deal.
+ */
+ #if defined(_XGP6) || defined(__APPLE__) || defined(__RISCOS__) || defined(__FREEBSD__) || \
++    defined(__linux__) || \
+     defined(__EMSCRIPTEN__) || \
+     (defined(__GLIBC__) && ((__GLIBC__ > 2) || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 2)) || \
+     (defined(_NEWLIB_VERSION)))
+diff -ruN sdl2-pristine/src/video/SDL_shape.c sdl2-work/src/video/SDL_shape.c
+--- sdl2-pristine/src/video/SDL_shape.c
++++ sdl2-work/src/video/SDL_shape.c
+@@ -35,8 +35,9 @@
+     result = SDL_CreateWindow(title,-1000,-1000,w,h,(flags | SDL_WINDOW_BORDERLESS) & (~SDL_WINDOW_FULLSCREEN) & (~SDL_WINDOW_RESIZABLE) /* & (~SDL_WINDOW_SHOWN) */);
+     if(result != NULL) {
+         if (SDL_GetVideoDevice()->shape_driver.CreateShaper == NULL) {
+-            SDL_DestroyWindow(result);
+-            return NULL;
++            /* Chimera: the dummy driver has no window shaper; a plain
++             * window is enough for Ren'Py's presplash. */
++            return result;
+         }
+         result->shaper = SDL_GetVideoDevice()->shape_driver.CreateShaper(result);
+         if(result->shaper != NULL) {

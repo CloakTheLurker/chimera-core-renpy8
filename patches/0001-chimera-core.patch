@@ -1,6 +1,6 @@
 diff -ruN renpy/renpy/audio/audio.py renpy-work/renpy/audio/audio.py
---- renpy/renpy/audio/audio.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/audio/audio.py	2026-12-16 08:58:43.110250150 -0500
+--- renpy/renpy/audio/audio.py	2026-12-18 14:31:41.538886858 -0500
++++ renpy-work/renpy/audio/audio.py	2026-12-18 15:18:27.172398764 -0500
 @@ -1150,12 +1150,8 @@
      with periodic_condition:
          periodic_thread_quit = False
@@ -17,8 +17,8 @@ diff -ruN renpy/renpy/audio/audio.py renpy-work/renpy/audio/audio.py
  
  def fadeout_all():
 diff -ruN renpy/renpy/config.py renpy-work/renpy/config.py
---- renpy/renpy/config.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/config.py	2026-12-16 08:58:43.105826311 -0500
+--- renpy/renpy/config.py	2026-12-18 14:31:41.576061788 -0500
++++ renpy-work/renpy/config.py	2026-12-18 15:18:27.162351313 -0500
 @@ -136,7 +136,7 @@
  mouse = None
  
@@ -40,8 +40,8 @@ diff -ruN renpy/renpy/config.py renpy-work/renpy/config.py
  # A list of fonts to preload on Ren'Py startup.
  preload_fonts = []
 diff -ruN renpy/renpy/display/core.py renpy-work/renpy/display/core.py
---- renpy/renpy/display/core.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/display/core.py	2026-12-16 08:58:43.116928802 -0500
+--- renpy/renpy/display/core.py	2026-12-18 14:31:41.576974335 -0500
++++ renpy-work/renpy/display/core.py	2026-12-18 15:18:27.183810566 -0500
 @@ -1630,18 +1630,16 @@
  
          self.check_background_screenshot()
@@ -114,8 +114,8 @@ diff -ruN renpy/renpy/display/core.py renpy-work/renpy/display/core.py
                      continue
  
 diff -ruN renpy/renpy/display/im.py renpy-work/renpy/display/im.py
---- renpy/renpy/display/im.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/display/im.py	2026-12-16 08:58:43.109012705 -0500
+--- renpy/renpy/display/im.py	2026-12-18 14:31:41.577921383 -0500
++++ renpy-work/renpy/display/im.py	2026-12-18 15:18:27.169631509 -0500
 @@ -110,13 +110,8 @@
          # preload pass is responsible for setting this to True and False.
          self.in_preload_pass: bool = False
@@ -144,8 +144,8 @@ diff -ruN renpy/renpy/display/im.py renpy-work/renpy/display/im.py
      def get_total_size(self) -> int:
          """
 diff -ruN renpy/renpy/exports/fetchexports.py renpy-work/renpy/exports/fetchexports.py
---- renpy/renpy/exports/fetchexports.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/exports/fetchexports.py	2026-12-16 08:58:43.111994945 -0500
+--- renpy/renpy/exports/fetchexports.py	2026-12-18 14:31:41.584051496 -0500
++++ renpy-work/renpy/exports/fetchexports.py	2026-12-18 15:18:27.176298008 -0500
 @@ -36,12 +36,8 @@
  
  from urllib.parse import urlencode as _urlencode
@@ -172,8 +172,8 @@ diff -ruN renpy/renpy/exports/fetchexports.py renpy-work/renpy/exports/fetchexpo
      import requests
  
 diff -ruN renpy/renpy/gl2/gl2shadercache.py renpy-work/renpy/gl2/gl2shadercache.py
---- renpy/renpy/gl2/gl2shadercache.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/gl2/gl2shadercache.py	2026-12-16 08:58:43.110981719 -0500
+--- renpy/renpy/gl2/gl2shadercache.py	2026-12-18 14:31:41.586921276 -0500
++++ renpy-work/renpy/gl2/gl2shadercache.py	2026-12-18 15:18:27.175006641 -0500
 @@ -395,6 +395,9 @@
          Saves the list of shaders to the file.
          """
@@ -194,9 +194,29 @@ diff -ruN renpy/renpy/gl2/gl2shadercache.py renpy-work/renpy/gl2/gl2shadercache.
          try:
              with renpy.loader.load(self.filename) as f:
                  for l in f:
+diff -ruN renpy/renpy/loader.py renpy-work/renpy/loader.py
+--- renpy/renpy/loader.py	2026-12-18 14:31:41.588921252 -0500
++++ renpy-work/renpy/loader.py	2026-12-18 15:18:27.190272779 -0500
+@@ -475,6 +475,16 @@
+ scandirfiles_callbacks.append(scandirfiles_from_archives)
+ 
+ 
++def cleardirfiles():
++    """
++    Clears the file lists when the game has changed (the Ren'Py 8.0-8.4
++    loader API, kept for games that call it).
++    """
++
++    game_files.clear()
++    common_files.clear()
++
++
+ def listdirfiles(common=True, game=True):
+     """
+     Returns a list of directory, file tuples known to the system. If
 diff -ruN renpy/renpy/loadsave.py renpy-work/renpy/loadsave.py
---- renpy/renpy/loadsave.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/loadsave.py	2026-12-16 08:58:43.109967666 -0500
+--- renpy/renpy/loadsave.py	2026-12-18 14:31:41.588921252 -0500
++++ renpy-work/renpy/loadsave.py	2026-12-18 15:18:27.172065481 -0500
 @@ -370,12 +370,8 @@
  
      autosave_not_running.clear()
@@ -213,8 +233,8 @@ diff -ruN renpy/renpy/loadsave.py renpy-work/renpy/loadsave.py
  
  ################################################################################
 diff -ruN renpy/renpy/log.py renpy-work/renpy/log.py
---- renpy/renpy/log.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/log.py	2026-12-16 08:58:43.106137329 -0500
+--- renpy/renpy/log.py	2026-12-18 14:31:41.588921252 -0500
++++ renpy-work/renpy/log.py	2026-12-18 15:18:27.163696877 -0500
 @@ -108,9 +108,9 @@
              if base is None:
                  return False
@@ -228,8 +248,8 @@ diff -ruN renpy/renpy/log.py renpy-work/renpy/log.py
              if self.append:
                  mode = "a"
 diff -ruN renpy/renpy/persistent.py renpy-work/renpy/persistent.py
---- renpy/renpy/persistent.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/persistent.py	2026-12-16 08:58:43.106862455 -0500
+--- renpy/renpy/persistent.py	2026-12-18 14:31:41.589921240 -0500
++++ renpy-work/renpy/persistent.py	2026-12-18 15:18:27.165491591 -0500
 @@ -611,6 +611,9 @@
      else:
          files = [os.path.expanduser("~/.renpy/persistent")]
@@ -241,8 +261,8 @@ diff -ruN renpy/renpy/persistent.py renpy-work/renpy/persistent.py
      try:
          os.makedirs(files[-1])  # type: ignore
 diff -ruN renpy/renpy/savelocation.py renpy-work/renpy/savelocation.py
---- renpy/renpy/savelocation.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/savelocation.py	2026-12-16 08:58:43.109702026 -0500
+--- renpy/renpy/savelocation.py	2026-12-18 14:31:41.593921193 -0500
++++ renpy-work/renpy/savelocation.py	2026-12-18 15:18:27.171109003 -0500
 @@ -711,9 +711,8 @@
  
      renpy.loadsave.location = location
@@ -256,8 +276,8 @@ diff -ruN renpy/renpy/savelocation.py renpy-work/renpy/savelocation.py
  
  def zip_saves():
 diff -ruN renpy/renpy/script.py renpy-work/renpy/script.py
---- renpy/renpy/script.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy/script.py	2026-12-16 08:58:43.107065321 -0500
+--- renpy/renpy/script.py	2026-12-18 14:31:41.593921193 -0500
++++ renpy-work/renpy/script.py	2026-12-18 15:18:27.166473421 -0500
 @@ -900,7 +900,10 @@
                      bad_reduction_name=f"<{fn} transformed rpyc data>",
                  )
@@ -271,8 +291,8 @@ diff -ruN renpy/renpy/script.py renpy-work/renpy/script.py
                          with open(rpycfn, "wb") as f:
                              self.write_rpyc_header(f)
 diff -ruN renpy/renpy.py renpy-work/renpy.py
---- renpy/renpy.py	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/renpy.py	2026-12-16 08:58:43.106658392 -0500
+--- renpy/renpy.py	2026-12-18 14:31:41.536921872 -0500
++++ renpy-work/renpy.py	2026-12-18 15:18:27.164787660 -0500
 @@ -107,6 +107,9 @@
  
      import renpy # @UnresolvedImport
@@ -295,8 +315,8 @@ diff -ruN renpy/renpy.py renpy-work/renpy.py
  def predefined_searchpath(commondir):
      import renpy # @UnresolvedImport
 diff -ruN renpy/src/ffmedia.c renpy-work/src/ffmedia.c
---- renpy/src/ffmedia.c	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/src/ffmedia.c	2026-12-16 08:58:43.121077429 -0500
+--- renpy/src/ffmedia.c	2026-12-18 14:31:41.716919728 -0500
++++ renpy-work/src/ffmedia.c	2026-12-18 15:18:27.189112924 -0500
 @@ -992,6 +992,8 @@
   */
  int media_video_ready(struct MediaState *ms) {
@@ -414,8 +434,8 @@ diff -ruN renpy/src/ffmedia.c renpy-work/src/ffmedia.c
  
  
 diff -ruN renpy/src/renpysound_core.c renpy-work/src/renpysound_core.c
---- renpy/src/renpysound_core.c	2026-05-15 21:14:41.000000000 -0400
-+++ renpy-work/src/renpysound_core.c	2026-12-16 08:58:43.114544944 -0500
+--- renpy/src/renpysound_core.c	2026-12-18 14:31:41.721919668 -0500
++++ renpy-work/src/renpysound_core.c	2026-12-18 15:18:27.180271424 -0500
 @@ -1054,8 +1054,6 @@
  void RPS_global_pause(int pause) {
      int i;

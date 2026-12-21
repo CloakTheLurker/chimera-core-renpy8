@@ -49,7 +49,7 @@ exec /usr/bin/gcc "\$@" -specs "$sr/lib/musl-gcc.specs" -mcmodel=large -fcf-prot
 EOF
 		cat > "$tools/g++" <<EOF
 #!/bin/sh
-exec /usr/bin/g++ "\$@" -specs "$sr/lib/musl-gcc.specs" -mcmodel=large -fcf-protection=none -fno-stack-protector -fno-pic -fno-pie -mstack-protector-guard=global -idirafter "$uapi" -DCHIMERA_GUEST -fexceptions -I"$sr/include/c++/$gccver" -I"$sr/include/c++/$gccver/x86_64-linux-musl"
+exec /usr/bin/g++ "\$@" -specs "$sr/lib/musl-gcc.specs" -mcmodel=large -fcf-protection=none -fno-stack-protector -fno-pic -fno-pie -mstack-protector-guard=global -idirafter "$uapi" -DCHIMERA_GUEST -fexceptions -isystem "$sr/include/c++/$gccver" -isystem "$sr/include/c++/$gccver/x86_64-linux-musl"
 EOF
 		chmod +x "$tools/gcc" "$tools/g++"
 		export CHIMERA_GUEST_TOOLS="$tools"

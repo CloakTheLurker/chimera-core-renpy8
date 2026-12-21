@@ -260,8 +260,9 @@ def mkgame(name, entries):
 
 # Ren'Py 7.x: no RPC2 header (legacy zlib compressed file)
 mkgame("v7", {"game/script.rpyc": zlib.compress(b"\x80\x02}q\x00.", 3)})
-# Ren'Py 7.x with RPC2 header and a Python 2 protocol-2 payload
-old_payload = b"\x80\x02}q\x00X\x07\x00\x00\x00versionJ\x18\x53\x4c\x00s."
+# Ren'Py 7.x with RPC2 header and a Python 2 protocol-2 payload (Python 2
+# strings are SHORT_BINSTRING opcodes, U)
+old_payload = b"\x80\x02}q\x00U\x07versionq\x01J\x18\x53\x4c\x00U\x03keyq\x02X\x08\x00\x00\x00unlockedq\x03s."
 hdr = b"RENPY RPC2" + struct.pack("<III", 1, 46, len(zlib.compress(old_payload, 3))) + struct.pack("<III", 0, 0, 0) + struct.pack("<III", 0, 0, 0)
 mkgame("v7b", {"game/script.rpyc": hdr + zlib.compress(old_payload, 3)})
 # Ren'Py 8.6: RPC2 with a payload holding the 8.6 expressions key
@@ -278,6 +279,15 @@ for t in v7 v7b; do
 	"$native" "$work/$t" --frames 1 > "$work/$t.txt" 2> /dev/null
 	has version "$work/$t.txt" "loadError=error.renpy_old${S}script.rpyc" "a Ren'Py 7.x script ($t) is refused with the core it needs"
 done
+# Ren'Py 8.0-8.4: RPC2 with a Python 3 protocol-2 payload (BINUNICODE keys,
+# X); the same script generation as 8.5, not Python 2
+mkwork probep2 "$games/probe-p2.zip"
+"$native" "$work/probep2" --frames 30 > "$work/p2n.txt" 2> "$work/p2n.err"
+"$wbx" "$core" "$work/probep2" --frames 30 > "$work/p2w.txt" 2> "$work/p2w.err"
+has version "$work/p2n.txt" "probe tick=" "a Ren'Py 8.3 Python 3 protocol-2 script runs (native)"
+hasnt version "$work/p2n.txt" "loadError=" "and is not refused as old or new"
+has version "$work/p2w.txt" "probe tick=" "a Ren'Py 8.3 Python 3 protocol-2 script runs (sandbox)"
+same probep2 "$work/p2n.txt" "$work/p2w.txt" "protocol-2 probe: native = sandbox"
 "$native" "$work/v86" --frames 1 > "$work/v86.txt" 2> /dev/null
 has version "$work/v86.txt" "loadError=error.renpy_new${S}script.rpyc" "a Ren'Py 8.6 script is refused, naming the 8.6 core"
 "$wbx" "$core" "$work/v86" --frames 1 > "$work/v86w.txt" 2> /dev/null
@@ -286,6 +296,34 @@ has version "$work/v86w.txt" "loadError=error.renpy_new${S}script.rpyc" "and in 
 has version "$work/rpa.txt" "loadError=error.rpa_version${S}bad.rpa" "an archive of another format is refused"
 "$native" "$work/noscript" --frames 1 > "$work/noscript.txt" 2> /dev/null
 has version "$work/noscript.txt" "loadError=error.no_scripts" "a zip with no scripts is refused"
+
+# A game zip as released carries one top-level folder with game/ and the
+# engine beside it; the core reads <top>/game as /game, leaving the rest out.
+echo "== a released game zip (one wrapper folder)"
+python3 - "$games/probe.zip" "$work/wrapped.zip" <<'PYWRAP'
+import sys, zipfile
+src, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(src) as r, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as w:
+    for info in r.infolist():
+        zi = zipfile.ZipInfo("ProbeGame-1.0/" + info.filename, date_time=(1980, 1, 1, 0, 0, 0))
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        zi.external_attr = 0o644 << 16
+        w.writestr(zi, r.read(info))
+    for name, data in [("ProbeGame-1.0/ProbeGame.exe", b"engine launcher"),
+                       ("ProbeGame-1.0/renpy/common/00build.rpyc", b"engine script outside game/"),
+                       ("ProbeGame-1.0/lib/engine.dat", b"engine outside game/")]:
+        zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        zi.external_attr = 0o644 << 16
+        w.writestr(zi, data)
+PYWRAP
+mkwork wrapped "$work/wrapped.zip"
+"$native" "$work/wrapped" --frames 30 > "$work/wrapn.txt" 2> "$work/wrapn.err"
+"$wbx" "$core" "$work/wrapped" --frames 30 > "$work/wrapw.txt" 2> "$work/wrapw.err"
+has wrapped "$work/wrapn.txt" "probe tick=" "a released zip with <top>/game is read where it lies (native)"
+hasnt wrapped "$work/wrapn.txt" "loadError=" "and its game folder is mounted as /game"
+has wrapped "$work/wrapw.txt" "probe tick=" "a released zip with <top>/game is read where it lies (sandbox)"
+same wrapped "$work/wrapn.txt" "$work/wrapw.txt" "wrapped game zip: native = sandbox"
 
 echo "== refusals"
 mkdir -p "$work/nogame"

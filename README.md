@@ -12,11 +12,13 @@ SDL3) are refused with a message naming the core they need.
 
 ## What you bring
 
-The game's folder as a `.zip`, with `game/` at its top, containing its
-`.rpyc` scripts, `.rpa` archives, images and sound. The zip is read where it
-is: it is never copied into the machine or written to disk. Saves,
-persistent data and logs live in the core's memory and are carried by
-savestates.
+The game's `.zip` as Ren'Py ships it: one top-level folder holding `game/`
+(its `.rpyc` scripts, `.rpa` archives, images and sound) beside the engine
+and launchers. A zip with `game/` alone at its top is also read. The core
+mounts only that `game/` folder as `/game` and ignores the rest of the
+archive. The zip is read where it is: it is never copied into the machine,
+modified or written to disk. Saves, persistent data and logs live in the
+core's memory and are carried by savestates.
 
 ## Buttons and settings
 

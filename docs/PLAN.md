@@ -20,21 +20,37 @@ need.
   HarfBuzz 8.0.1, FriBidi 1.0.7, libpng 1.6.43, libjpeg-turbo 1.5.3 (no
   SIMD), libwebp 1.3.2 (no SIMD), zlib 1.3.1, Assimp 5.4.3 (GLTF/STL only).
   Pure Python packages needed at startup: six 1.17.0 and ecdsa 0.19.2.
-- **A game is a zip.** The project brings the game folder as a `.zip` with
-  `game/` at its top (its `.rpyc` scripts, `.rpa` archives, images and
-  sound). `/game` is read-only from the descriptor Chimera mounted; the
-  zip is never copied into memory. Saves, persistent and logs live in
-  `/user` memory and in savestates; `/renpy` and `/py` are read-only.
+- **A game is a zip.** The project brings the game's `.zip` as released
+  by Ren'Py: one top-level folder holding `game/` (its `.rpyc` scripts,
+  `.rpa` archives, images and sound) beside the engine and launchers, or
+  `game/` alone at its top. The core finds that `game/` folder in the
+  central directory, mounts only its entries as read-only `/game` from
+  the descriptor Chimera mounted, and ignores the engine and other files
+  in the archive. The zip is never copied into memory, modified or
+  extracted. Saves, persistent and logs live in `/user` memory and in
+  savestates; `/renpy` and `/py` are read-only.
 - **Script generation sniff.** At Init and SuggestSettings the core reads
   every `.rpyc`/`.rpymc`/`.rpa` entry. A `.rpyc` without the `RENPY RPC2`
   header is refused as Ren'Py 7.x/older (`error.renpy_old`). A Python 2
-  protocol-2 pickle payload is refused the same way. Ren'Py 8.6 still uses
-  script_version 5003000, but its pickled script data adds the
+  protocol-2 pickle payload is refused the same way, but Ren'Py 8.0-8.4
+  also wrote Python 3 protocol-2 payloads (BINUNICODE keys); only Python 2
+  string opcodes (BINSTRING/SHORT_BINSTRING/STRING) mark a payload old, as
+  `payload_is_python2` walks the protocol-2 opcodes. The test games include
+  a probe compiled with protocol 2 to keep that boundary covered. Ren'Py
+  8.6 still uses script_version 5003000, but its pickled script data adds the
   `expressions` table key (and RPYC_MAGIC changed to 2026-08-05); the core
   sees that marker (or a newer script version) and refuses it with
   `error.renpy_new`, naming the Ren'Py 8.6 core. An archive whose header is
   not RPA-3.0 or RPA-2.0 is refused with `error.rpa_version`. A zip with no
   scripts gets `error.no_scripts`.
+- **Older 8.x games.** Real Ren'Py 8.3 games use APIs that 8.5 dropped or
+  tightened: the Ren'Py patch keeps `renpy.loader.cleardirfiles()` as a
+  compatibility function (clearing the cached file lists), and SDL2's dummy
+  video driver falls back to a plain window when the driver has no window
+  shaper (Snoot Game's transparent presplash asks for a shaped window).
+  SDL2_image is built with WebP on both flavours; the CMake libraries install
+  their archives into `prefix/lib` (`CMAKE_INSTALL_LIBDIR=lib`) so later
+  configure checks find them.
 - **Clock.** Frames at the Frame Rate setting, each frame exactly
   1/fps of a second. Wall-clock time is the Starting Clock (default
   946684800 = 2000-01-01T00:00:00Z) plus frames, UTC. Python's `time.time`,
@@ -137,13 +153,13 @@ need.
   Chimera's headless runner; `waterbox/build-package.sh` checks the package
   is deterministic and prints its SHA1.
 
-## Measured (2026-12-16)
+## Measured (2026-12-18)
 
-Run on WSL2 Ubuntu 24.04 (x86-64, GCC 13.3.0, binutils 2.42, musl 1.2.0,
-miniBox `d675069680e0`, Ren'Py 8.5.3.26051504, Python 3.12.8, Cython 3.1.4,
-LLVM 18.1.8, Mesa 24.0.9).
+Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
+1.2.0, miniBox `3a483f31a58f`, Ren'Py 8.5.3.26051504, Python 3.12.8,
+Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9).
 
-- `waterbox/run-gate.sh -m <miniBox>`: **35 passed, 0 failed**. The probe
+- `waterbox/run-gate.sh -m <miniBox>`: **43 passed, 0 failed**. The probe
   (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
   native reference frame by frame in pictures, sound, steps and lines. The
   gate also passes save+load before every frame on the probe and the
@@ -151,27 +167,60 @@ LLVM 18.1.8, Mesa 24.0.9).
   equality at frames 150, 250 and 299, the fixed clock and frame rate,
   stalled host, keyboard and mouse input, save-data export and seeding,
   llvmpipe rendering and Drawing Code Baseline, Ren'Py 7.x and 8.6+ refusal,
-  bad-RPA refusal and missing or non-zip game refusal.
+  bad-RPA refusal and missing or non-zip game refusal. The new protocol-2
+  probe also runs in both builds and matches them, while the Python 2
+  protocol-2 fixture is still refused as Ren'Py 7.x. A released-game-shaped
+  zip with a top-level wrapper folder (`ProbeGame-1.0/game/...` plus engine
+  files beside it) also runs in both builds and matches; its outside
+  `.rpyc` is not mounted.
 - `tests/run-frontend.sh --chimera-root <chimera>`: **3 ok, 0 failed,
   0 skipped**. Three hundred frames from a movie made into a project and
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 57,953,245 bytes,
-  SHA1 `e2cfa6b9196166f9db409abd2c0a883a39ca64db`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,658,273 bytes,
+  SHA1 `bea7e82311eee982ed7a9114ed0a0debb25f4298`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `unversioned+local` because it
-  was made before this checkout's local git repository was initialized;
-  rebuilding now stamps the commit.
+  below rsp). The build recorded `version` `907d657a0849-dirty+local`
+  because the fixes below are in the working tree.
+- **Real games in Chimera's window** (`chimera-mode: window`, Chimera build
+  `3422b18d5109`, the package above through its MCP server): the four game
+  `.zip` archives in `tests/games-local` were opened where they lie (linked
+  beside project files, never repacked, modified or extracted; their SHA1s
+  are the same before and after). Date Ariane 2 Demo (Ren'Py 8.3.6) main
+  menu, Start click and resolution dialog (2560x1440 virtual scaled to
+  1739x978); Strip Crazy Eights 2.0 (Ren'Py 8.5.2) main menu, Start and
+  disclaimer with "I understand"; Snoot Game Patch 14 (Ren'Py 8.3.7)
+  presplash, language picker, main menu, Start and "January sixth"
+  dialogue; and I Wani Hug That Gator DEMO 1.10.2 (Ren'Py 8.3.7) presplash,
+  language picker, main menu, Start and "September fou" dialogue. In Date
+  Ariane a branch saved at frame 380 and loaded back after seeking to frame
+  600 gave the identical picture. Snoot Game also matched native and sandbox
+  over 120 frames with language selection input. The fifth local archive
+  is `SnootGame-Patch14-MunichAgreement-linux.tar.bz2`, the same Ren'Py
+  8.3.7 game as the Windows zip, not a zip; it was left untouched. The local
+  archives stay ignored and uncommitted.
+- Fixed for those games: a released zip with one top-level wrapper folder
+  is read in place, mounting `<top>/game/` as `/game` and ignoring engine
+  and launcher files beside it; Python 3 protocol-2 scripts from Ren'Py
+  8.0-8.4 are no longer refused as Python 2 (`payload_is_python2` walks the
+  opcodes); `renpy.loader.cleardirfiles()` is kept for Wani's gallery init;
+  the SDL2 dummy driver accepts a shaped presplash window as a plain one;
+  SDL2_image finds libwebp on both flavours (CMake libraries install into
+  `lib`).
+  Build portability on GCC 16/Fedora 45 includes `-isystem` guest C++ header
+  dirs, `-include cstdint` for the LLVM red-zone rebuild, Mesa's system C11
+  threads (`mesa-patches/0003`), SDL's musl iconv cast and M4 lookup.
 
 Not yet proved:
 
 - Chimera's package contract checks (`Chimera.TestPackages.exe`) have no
   recorded result yet.
-- The frontend run is Linux and headless only. The package has not been
-  run on Windows, in Chimera's window, or through the keybind-adoption check.
-- Only the synthetic probe and Ren'Py's tutorial have been played; no real
-  Ren'Py game has been tried.
+- The window run is Linux only. The package has not been run on Windows or
+  macOS, or through the keybind-adoption check.
+- The real games were played through startup, menus, first dialogue and
+  input/savestate checks, not complete playthroughs; Ren'Py's tutorial and
+  the probe cover the frame-by-frame native/sandbox equivalence.
 - The repository has its local initial commit and submodule manifest; it
   has no remote CI workflow yet, and the package is not published.

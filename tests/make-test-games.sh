@@ -126,6 +126,38 @@ PYPROBE
 compile_project "$probe"
 zip_game "$probe" "$out/probe.zip"
 
+# ---- the same probe as Ren'Py 8.0-8.4 wrote scripts (pickle protocol 2) ------
+# Ren'Py 8.0 through 8.4 kept Python 2's pickle protocol 2 for .rpyc data, so
+# a Python 3 protocol-2 payload does not make a game Ren'Py 7.x. Build the
+# probe once with the SDK's protocol forced to 2 to test that distinction.
+echo "make-test-games: probe (protocol 2)"
+p2sdk="$out/sdk-p2"
+rm -rf "$p2sdk"
+cp -al "$sdk" "$p2sdk" || cp -a "$sdk" "$p2sdk"
+python3 - "$p2sdk/renpy/compat/pickle.py" <<'PYP2'
+import os, sys
+path = sys.argv[1]
+with open(path) as f:
+    text = f.read()
+old = "PROTOCOL = pickle.HIGHEST_PROTOCOL"
+if old not in text:
+    raise SystemExit("make-test-games: SDK pickle.py has no PROTOCOL setting")
+os.unlink(path)
+with open(path, "w") as f:
+    f.write(text.replace(old, "PROTOCOL = 2", 1))
+PYP2
+p2probe="$out/probe-p2-src"
+rm -rf "$p2probe"
+cp -r "$probe" "$p2probe"
+rm -f "$p2probe/game/script.rpyc"
+( cd "$p2sdk" && ./renpy.sh "$p2probe" compile ) > "$out/compile-p2.log" 2>&1 || {
+	tail -20 "$out/compile-p2.log" >&2
+	echo "make-test-games: compiling protocol-2 $p2probe failed" >&2
+	exit 1
+}
+zip_game "$p2probe" "$out/probe-p2.zip"
+rm -rf "$p2sdk"
+
 # ---- Ren'Py's tutorial game -------------------------------------------------
 echo "make-test-games: tutorial"
 tut="$out/tutorial-src"

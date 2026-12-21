@@ -4,7 +4,7 @@
 # A package is core.wbx (fixed name) + waterbox.config + default_keybinds.json
 # + file_slots.json + languages + the licences, loaded through Chimera's one
 # built-in generic adapter. It carries no game: the project brings the game's
-# game folder as a .zip.
+# released .zip (game/ under one top-level folder, or at its top).
 #
 # Usage: ./build-package.sh [-m <miniBox dir>] [-r <chimera root>] [-o <out dir>]
 #   -r installs the package into <chimera root>/build/Cores (what CI's publish
