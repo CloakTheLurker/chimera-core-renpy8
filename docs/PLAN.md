@@ -111,13 +111,15 @@ need.
   divide evenly (735 stereo frames at 60 fps).
 - **Disk, logs, saves.** A virtual disk at libc symbol-wrapper level gives
   `/renpy`, `/py` and `/renpy.py` from the compressed `runtime_pak.bin`
-  built into the core, `/game` from the mounted zip, and in-memory `/user`,
-  `/tmp` and `/renpy` overlay (`/renpy` and `/py` are read-only; Ren'Py's
-  common scripts whose SDK precompiled copy does not match are compiled in
-  memory and not written back). Logs go to `/dev/null` with the console
-  kept; the shader cache is off; `/user/logs` exists empty at power-on and
-  directory listings are sorted. Export Save Data exports `/user` files;
-  the `savedata` slot seeds them back (individual files or a zip).
+  built into the core (the Python standard library, six/ecdsa and Ren'Py's
+  pure Python modules stored as `.pyc`), `/game` from the mounted zip, and
+  in-memory `/user`, `/tmp` and `/renpy` overlay (`/renpy` and `/py` are
+  read-only; Ren'Py's common scripts whose SDK precompiled copy does not
+  match are compiled in memory and not written back). Logs go to
+  `/dev/null` with the console kept; the shader cache is off; `/user/logs`
+  exists empty at power-on and directory listings are sorted. Export Save
+  Data exports `/user` files; the `savedata` slot seeds them back
+  (individual files or a zip).
 - **Input.** All 107 buttons of the shared keyboard/mouse table (US layout:
   every key types its character with Shift, Ctrl and Alt held before the
   frame's keys; mouse buttons and wheel) plus Mouse X and Mouse Y axes (the
@@ -176,8 +178,10 @@ need.
   (no anisotropic filtering, one CPU, AVX2 only through the Drawing Code
   setting); `waterbox/build-deps.sh` builds the
   static C libraries; `waterbox/build-python.sh` builds CPython 3.12.8
-  static; `waterbox/build_runtime.py` builds `runtime_pak.bin`;
-  `waterbox/link-core.sh` links `run-native` and `core.wbx`.
+  static; `waterbox/build_runtime.py` builds `runtime_pak.bin`, compiling
+  the standard library and Ren'Py's pure Python modules to bytecode as well
+  as packing the common scripts and assets; `waterbox/link-core.sh` links
+  `run-native` and `core.wbx`.
 - Tests: `tests/make-test-games.sh` builds the probe and Ren'Py's tutorial
   zip from sources (`.rpyc` compiled by the pinned Ren'Py SDK); the core gate
   is `waterbox/run-gate.sh`; `tests/run-frontend.sh` runs the package through
@@ -189,8 +193,8 @@ need.
 Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
 1.2.0, miniBox `3a483f31a58f`, Ren'Py 8.5.3.26051504, Python 3.12.8,
 Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
-checks below were rerun on 2026-12-24 with Mesa patch 0004 and the optional
-hardware renderer.
+checks below were rerun on 2026-12-24 with Mesa patch 0004, the optional
+hardware renderer and Ren'Py's pure Python modules stored as bytecode.
 
 - `waterbox/run-gate.sh -m <miniBox>`: **43 passed, 0 failed**. The probe
   (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
@@ -211,12 +215,13 @@ hardware renderer.
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,672,175 bytes,
-  SHA1 `3e408aaa0f8e9c132e13140f49f6616c2d90d386`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 60,361,888 bytes,
+  SHA1 `9b4f9085df483a3d16d7baf89a903701b0f8441a`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `ec3fc5a66c43+local` from clean
-  commit `ec3fc5a66c43` (Mesa patch 0004 and the hardware renderer).
+  below rsp). The build recorded `version` `3fed14c51ba0+local` from clean
+  commit `3fed14c51ba0` (Ren'Py's pure Python modules as bytecode, on top
+  of Mesa patch 0004 and the hardware renderer).
 - **Rendering speed (`mesa-patches/0004`).** Measured with a local native
   timing harness linked from the same core, Ren'Py and Mesa objects (100
   frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
@@ -228,8 +233,19 @@ hardware renderer.
   Wani's mean is 29 ms (median 37 ms), and Date Ariane/tutorial redraw
   frames are 38-41 ms: about four times faster, 26-34 fps instead of 6-10
   fps in the probe and Snoot/Wani. Frames where Ren'Py does not redraw stay
-  about 1.4 ms. Startup time is unchanged; the gate still matches native and
-  sandbox pictures, sound and lines bit for bit.
+  about 1.4 ms. This rendering change leaves startup time unchanged; the
+  gate still matches native and sandbox pictures, sound and lines bit for
+  bit.
+- **Startup bytecode (`build_runtime.py`).** Measured with the native
+  reference and the same source tree, SDK and runtime contents, one frame
+  per run of the probe, alternating old/new order: with Ren'Py's pure
+  Python modules as source, four runs took 2.92, 2.68, 2.65 and 2.67 s
+  (mean 2.73 s, median 2.67 s); as `.pyc`, 2.07, 2.09, 2.11 and 2.10 s
+  (mean 2.09 s, median 2.10 s), about 0.64 s (23%) less startup time. The
+  runtime archive grew from 7,809,886 to 8,505,182 bytes (1,059 entries
+  each), and the package grew by 689,713 bytes. Snoot Game's one-frame
+  startup is dominated by opening its 268 MB zip and varied widely
+  (about 10.5-18 s) in both variants, so it did not give a stable ratio.
 - **Hardware renderer (`opengl-hw`, GPU bridge).** Measured through
   Chimera's `chimera-run` on the same laptop with the host's Mesa 26.3.2 on
   AMD Radeon Vega 10 Graphics (radeonsi, compatibility profile 4.6):
@@ -296,7 +312,9 @@ Not yet proved:
 - Chimera's package contract checks (`Chimera.TestPackages.exe`) have no
   recorded result yet.
 - The window run is Linux only. The package has not been run on Windows or
-  macOS, or through the keybind-adoption check.
+  macOS, or through the keybind-adoption check. Startup time was measured
+  on the native reference; the sandbox package's startup was checked only
+  functionally by the gate and frontend.
 - The real games were played through startup, menus, first dialogue and
   input/savestate checks, not complete playthroughs; Ren'Py's tutorial and
   the probe cover the frame-by-frame native/sandbox equivalence.
