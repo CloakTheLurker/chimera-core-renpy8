@@ -246,6 +246,21 @@ hardware renderer.
   `--gpu --check-turbo-states 150,250,299` reported all three states the
   same (four runs of 299 frames in 7.66 s). Without Chimera's bridge or a
   driver context the core falls back to software.
+- **Window frontend.** The final package (`3e408aaa...`, version
+  `ec3fc5a66c43+local`) was installed in Chimera build `3422b18d5109`'s
+  `cores` folder and opened in the Qt window through its MCP server on
+  Xwayland (`QT_QPA_PLATFORM=xcb`). The probe project at frame 100 showed
+  the same picture in software and `opengl-hw` except 2,827 of 230,400
+  downscaled pixels by 1/255; playing for two seconds measured 12.87 fps in
+  software and 51.41 fps with `opengl-hw` (log: `chimera gl: 4.6
+  (Compatibility Profile) Mesa 26.3.2 on AMD Radeon Vega 10 Graphics
+  ... compatibility profile`). Seeking 100 -> 250 -> 100 in the window with
+  `opengl-hw` gave a pixel-identical frame 100 after the backward load. Snoot
+  Game opened at 1739x978 and played at 17.82 fps in software and 51.34 fps
+  with `opengl-hw`; its frame 100 differed between the two renderers in 369
+  of 188,754 downscaled pixels by 1/255, and seeking 100 -> 210 -> 100 with
+  `opengl-hw` again gave a pixel-identical frame. No core stopped and no
+  GL error was logged.
 - **Real games in Chimera's window** (`chimera-mode: window`, Chimera build
   `3422b18d5109`, the package from commit `21b6b55` before the optional GPU
   renderer, through its MCP server): the four game
@@ -288,8 +303,8 @@ Not yet proved:
 - The repository has its local initial commit and submodule manifest; it
   has no remote CI workflow yet, and the package is not published.
 - The `opengl-hw` hardware renderer was checked through Chimera's headless
-  runner on one Linux machine with an AMD radeonsi driver (Mesa 26.3.2),
-  not in the window frontend or on Windows, macOS or another GPU driver.
-  GPU pictures and movies are explicitly not deterministic; software
-  remains the default and the deterministic gate and frontend checks run
-  in software.
+  runner and its Qt window frontend (driven through the MCP server) on one
+  Linux machine with an AMD radeonsi driver (Mesa 26.3.2), not on Windows,
+  macOS or another GPU driver. GPU pictures and movies are explicitly not
+  deterministic; software remains the default and the deterministic gate
+  and frontend checks run in software.
