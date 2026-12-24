@@ -53,7 +53,9 @@ repository's `docs/PLAN.md` first.
   never let it fall back to glibc's.
 - llvmpipe sees one CPU everywhere (mesa-patches/0001), and only Drawing
   Code's AVX2 question (patch 0002, `chimera_llvmpipe_avx2`) may mention
-  the host CPU's features.
+  the host CPU's features. llvmpipe reports no anisotropic filtering
+  (patch 0004): its one-CPU anisotropic loop made full-screen draws several
+  times slower than the rest of the frame.
 - A change to `waterbox.config`'s buttons changes `chimera_inputs.h` and
   `input-names.h` the same way, in the same order (`_gen_inputs.py`).
 - Every new test is broken on purpose once and seen to fail.

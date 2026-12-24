@@ -10,6 +10,10 @@
 # frame's time. llvmpipe is told of one CPU on every computer (patch
 # mesa-patches/0001: an x86-64 with SSE2, one processor), so the code it
 # makes, and every picture, is the same everywhere, and it starts no threads.
+# llvmpipe also reports no anisotropic filtering (patch mesa-patches/0004):
+# Ren'Py asks for the maximum anisotropy on every texture, and llvmpipe's
+# one-CPU elliptical filter was several times the rest of a frame. Isotropic
+# filtering is deterministic and keeps the same capability on both builds.
 #
 # Why the host gets the SAME Mesa: a game can ask its OpenGL questions
 # (glGetString, the limits, reading pixels back) and act on the answers, so

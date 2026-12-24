@@ -81,7 +81,11 @@ need.
   of every frame is read with glReadPixels into the core's invisible memory
   (1920x1080 capacity), shown or not, and never savestated. Mesa's pinned
   CPU patch and `chimera_llvmpipe_avx2()` implement the Drawing Code
-  setting; machine specification 3 is declared.
+  setting; llvmpipe reports no anisotropic filtering (`mesa-patches/0004`),
+  because Ren'Py enables the maximum anisotropy on every texture and
+  llvmpipe's one-CPU elliptical filter cost several times the rest of a
+  frame, while isotropic filtering is deterministic and sufficient for
+  these games. Machine specification 3 is declared.
 - **Sound.** Ren'Py's mixer is initialized at 44100 Hz stereo without an
   SDL audio device or audio thread. Each frame the core pulls exactly the
   frame's share of samples from Ren'Py's mixer (`RPS_chimera_mix`), with the
@@ -143,7 +147,9 @@ need.
   `__once_proxy` and `__set_once_functor_lock_ptr` so each form is handled
   (the lock pointer, not the functor, identifies an active non-TLS call).
   `setup-mesa.sh` builds
-  Mesa 24.0.9 for both flavours; `waterbox/build-deps.sh` builds the
+  Mesa 24.0.9 for both flavours with its llvmpipe capabilities pinned
+  (no anisotropic filtering, one CPU, AVX2 only through the Drawing Code
+  setting); `waterbox/build-deps.sh` builds the
   static C libraries; `waterbox/build-python.sh` builds CPython 3.12.8
   static; `waterbox/build_runtime.py` builds `runtime_pak.bin`;
   `waterbox/link-core.sh` links `run-native` and `core.wbx`.
