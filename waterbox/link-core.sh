@@ -49,12 +49,15 @@ else
 	pyinc="$root/build/python-guest/include/python3.12"
 	kitinc="-I$minibox/extern/emulibc -I$minibox/source/guest/include -I$minibox/extern/jsmn -I$here/guest-compat"
 fi
-coreflags="-O2 -g0 -std=gnu++17 -fwrapv -fno-strict-aliasing -ffp-contract=off -fcf-protection=none -I$root/module/chimera -I$pyinc $kitinc -I$prefix/include"
+coreflags="-O2 -g0 -std=gnu++17 -fwrapv -fno-strict-aliasing -ffp-contract=off -fcf-protection=none -I$root/module/chimera -I$root/waterbox/gl-bridge -I$minibox/source/gl -I$pyinc $kitinc -I$prefix/include"
 for f in chimera_core.cpp chimera_vfs.cpp chimera_wbx.cpp; do
 	"$CXX" $coreflags -c "$root/module/chimera/$f" -o "$out/${f%.cpp}.o" >> "$log" 2>&1 || {
 		grep -n "error:" "$log" | head -20 >&2; tail -20 "$log" >&2
 		echo "link-core: compiling $f failed" >&2; exit 1; }
 done
+"$CXX" $coreflags -c "$root/waterbox/gl-bridge/gl-bridge-guest.cpp" -o "$out/gl-bridge-guest.o" >> "$log" 2>&1 || {
+	grep -n "error:" "$log" | head -20 >&2; tail -20 "$log" >&2
+	echo "link-core: compiling gl-bridge-guest.cpp failed" >&2; exit 1; }
 
 # the linker --wrap list: every libc call the virtual disk or its clock replaces
 wrapflags="$out/wrap-flags"
@@ -62,6 +65,10 @@ nm -g --defined-only "$out/chimera_vfs.o" | awk '$3 ~ /^__wrap_/ { print "-Wl,--
 echo "-Wl,--wrap=dlopen" >> "$wrapflags"
 echo "-Wl,--wrap=dlsym" >> "$wrapflags"
 echo "-Wl,--wrap=dlclose" >> "$wrapflags"
+# the GPU bridge replaces OSMesa's context and GL lookup when a project asks
+for f in OSMesaCreateContextAttribs OSMesaMakeCurrent OSMesaDestroyContext OSMesaGetProcAddress; do
+	echo "-Wl,--wrap=$f" >> "$wrapflags"
+done
 if [ "$flavour" = guest ]; then
 	# chimera_core.cpp bridges the two std::call_once ABIs in the guest link
 	echo "-Wl,--wrap=__once_proxy" >> "$wrapflags"
@@ -116,7 +123,7 @@ case "$flavour" in
 		zstd_lib=()
 		[ -f "$root/build/llvm-deps/native/libzstd.a" ] && zstd_lib=("$root/build/llvm-deps/native/libzstd.a")
 		g++ -no-pie -o "$out/run-native" "$out/run-native.o" "$out/jit-symbols.o" "$out/runtime_pak.o" \
-			"$out/chimera_core.o" "$out/chimera_vfs.o" "$out/chimera_wbx.o" \
+			"$out/chimera_core.o" "$out/chimera_vfs.o" "$out/chimera_wbx.o" "$out/gl-bridge-guest.o" \
 			-Wl,--start-group \
 			"$root/build/renpy-native/librenpy.a" \
 			"$root/build/host-python/lib/libpython3.12.a" \
@@ -146,7 +153,7 @@ case "$flavour" in
 			-Wl,-u,pthread_mutexattr_init -Wl,-u,pthread_mutexattr_settype -Wl,-u,pthread_mutexattr_destroy \
 			-Wl,-u,pthread_once -Wl,-u,pthread_cond_wait -Wl,-u,pthread_cond_broadcast -Wl,-u,pthread_key_create \
 			-o "$out/core.wbx.tmp" \
-			"$out/runtime_pak.o" "$out/chimera_core.o" "$out/chimera_vfs.o" "$out/chimera_wbx.o" \
+			"$out/runtime_pak.o" "$out/chimera_core.o" "$out/chimera_vfs.o" "$out/chimera_wbx.o" "$out/gl-bridge-guest.o" \
 			-Wl,--start-group \
 			"$root/build/renpy-guest/librenpy.a" \
 			"$root/build/python-guest/lib/libpython3.12.a" \

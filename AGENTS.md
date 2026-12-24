@@ -21,6 +21,13 @@ repository's `docs/PLAN.md` first.
   `file_slots.json`, `default_keybinds.json`, `languages/`,
   `package-licenses.json`), harness (`gate-harness.h`, `run-native.c`,
   `run-wbx.c`, `input-names.h`), `build_runtime.py`, `run-gate.sh`.
+- `waterbox/gl-bridge/` - the guest side of Chimera's GPU bridge: Ren'Py's
+  198 GL entry points as generated wrappers, plus the minimal GL types and
+  regeneration script. `link-core.sh` links them into both flavours; the
+  core wraps OSMesa's context entry points and uses the host GL context
+  only when Chimera offers the bridge and the project's `renderer` is
+  `opengl-hw`. Software remains the default; a GPU run is not deterministic
+  and `StateLoaded` makes Ren'Py rebuild its GL objects after a load.
 - `tests/` - the probe source (`tests/probe/game/script.rpy`),
   `make-test-games.sh`, `run-frontend.sh` and the project/picture helpers;
   generated test games live in `build/test-games`.
@@ -56,6 +63,14 @@ repository's `docs/PLAN.md` first.
   the host CPU's features. llvmpipe reports no anisotropic filtering
   (patch 0004): its one-CPU anisotropic loop made full-screen draws several
   times slower than the rest of the frame.
+- The GPU bridge is optional hardware drawing, outside the machine's
+  deterministic contract: the default renderer stays `software`, and the
+  deterministic gate and frontend checks must keep passing with software.
+  An `opengl-hw` project reports the host driver in Ren'Py's renderer
+  string and is not claimed deterministic. Ren'Py's GL objects are rebuilt
+  after a savestate load through `chimera.take_gl_rebuild()` in
+  `patches/0001-chimera-core.patch`; keep that hook and the bridge's
+  `SetGpuBridge`/OSMesa wrappers in step.
 - A change to `waterbox.config`'s buttons changes `chimera_inputs.h` and
   `input-names.h` the same way, in the same order (`_gen_inputs.py`).
 - Every new test is broken on purpose once and seen to fail.

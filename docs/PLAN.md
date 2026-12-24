@@ -86,6 +86,24 @@ need.
   llvmpipe's one-CPU elliptical filter cost several times the rest of a
   frame, while isotropic filtering is deterministic and sufficient for
   these games. Machine specification 3 is declared.
+- **Hardware renderer.** The project's Renderer setting offers `software`
+  (the default, llvmpipe as above) and `opengl-hw`: when Chimera offers the
+  GPU bridge, `SetGpuBridge` installs Ren'Py's 198 generated GL wrappers
+  (`waterbox/gl-bridge`) and the core wraps the OSMesa context entry points
+  so SDL's dummy driver creates no OSMesa context; Ren'Py's calls run on
+  Chimera's compatibility-profile host context (Ren'Py's GLSL 1.20 needs
+  it). The host surfaceless context has no default framebuffer, so the core
+  creates a 1920x1080 RGBA8/depth-stencil framebuffer, redirects buffer 0
+  to it, and reads the picture back from it. The GPU session is explicitly
+  non-deterministic (Chimera's `GpuRenderer` convention); if the bridge is
+  absent or a driver gives no context the core falls back to software. A
+  same-session or external savestate load renews the host context; the
+  core's `StateLoaded()` sets an invisible flag and Ren'Py's interaction
+  loop calls `chimera.take_gl_rebuild()`, remakes the screen framebuffer
+  and runs Ren'Py's `kill_textures()`/`display_reset` path so textures,
+  shaders and FBOs are rebuilt from the restored scene. The `opengl-hw`
+  renderer's settings drop the deterministic promise; movies recorded on
+  one GPU driver are not portable to another.
 - **Sound.** Ren'Py's mixer is initialized at 44100 Hz stereo without an
   SDL audio device or audio thread. Each frame the core pulls exactly the
   frame's share of samples from Ren'Py's mixer (`RPS_chimera_mix`), with the
@@ -126,6 +144,13 @@ need.
 - `patches/sdl2-chimera.diff` patches SDL2 2.0.20's dummy video driver with
   OSMesa and replaces SDL's timer thread with the pull tick and input
   helpers.
+- `waterbox/gl-bridge/` holds the generated guest wrappers for Ren'Py's GL
+  calls (from miniBox's `gen-gl-bridge.py` and `gl-names.txt`), compiled
+  into both core flavours. `link-core.sh` wraps `OSMesaCreateContextAttribs`,
+  `OSMesaMakeCurrent`, `OSMesaDestroyContext` and `OSMesaGetProcAddress` so
+  the same SDL2 dummy driver serves OSMesa by default and the bridge when
+  the project chooses `opengl-hw`. `patches/0001-chimera-core.patch` adds
+  the interaction-loop rebuild hook after a GPU savestate load.
 - `waterbox/build-llvm.sh` fetches pinned prebuilt LLVM 18.1.8 static
   libraries instead of compiling the sources twice: conda-forge `llvmdev`
   18.1.8 (`default_hddf928d_6`) for the glibc native reference and Alpine

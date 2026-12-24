@@ -22,6 +22,8 @@
     "slot.game": "Game",
     "slot.game.help": "The game's .zip as Ren'Py ships it: one top-level folder with the game/ directory (with its .rpyc scripts, .rpa archives, images and sound) beside the engine, or the game/ directory at the top of the zip. The core mounts only game/ as /game and ignores the rest. The zip is read where it is; it is never modified, and its files are never copied into the machine's memory or written to disk.",
     "slot.savedata": "Save data",
-    "slot.savedata.help": "What the game keeps in its user folder (saves, persistent and other preferences), as Emulator > Export Save Data wrote it: each file under its own name, or the .zip the export makes of several. They are put in the user folder before the game starts, so the game finds them as its own. Files in folders of the export go back in those folders only from the .zip."
+    "slot.savedata.help": "What the game keeps in its user folder (saves, persistent and other preferences), as Emulator > Export Save Data wrote it: each file under its own name, or the .zip the export makes of several. They are put in the user folder before the game starts, so the game finds them as its own. Files in folders of the export go back in those folders only from the .zip.",
+    "setting.renderer": "Renderer",
+    "setting.renderer.about": "Which OpenGL draws the pictures. 'software' (the default) is Mesa's llvmpipe built into the core and runs wholly inside the sandbox: every frame's picture is the same on every computer and a movie replays it. 'opengl-hw' sends Ren'Py's OpenGL calls through Chimera's GPU bridge to your computer's graphics driver: much faster, and the picture comes from that driver, so it is NOT guaranteed to be the same on another computer or in a movie. It needs a Chimera built with the GPU bridge and a graphics driver; without either the core draws in software. Savestates made with 'opengl-hw' are for the session that made them."
   }
 }

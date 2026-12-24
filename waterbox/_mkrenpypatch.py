@@ -60,6 +60,26 @@ edit("renpy/display/core.py",
                     continue
 """)
 
+# ---- GPU bridge: after a state load with a new GL context, rebuild --------
+edit("renpy/display/core.py",
+"""            while rv is None:
+                renpy.plog(1, "start of interact while loop")
+
+                renpy.execution.not_infinite_loop(10)""",
+"""            while rv is None:
+                renpy.plog(1, "start of interact while loop")
+
+                # Chimera: a savestate load gave the GPU bridge a fresh context;
+                # rebuild Ren'Py's GL objects from the restored scene.
+                import chimera
+                if chimera.take_gl_rebuild():
+                    self.kill_textures()
+                    self.display_reset = True
+                    self.force_redraw = True
+                    self.restart_interaction = True
+
+                renpy.execution.not_infinite_loop(10)""")
+
 # ---- fixed 44100 Hz stereo, no audio periodic thread ----------------------
 edit("renpy/config.py", "sound_sample_rate = 48000", "sound_sample_rate = 44100")
 edit("renpy/config.py",

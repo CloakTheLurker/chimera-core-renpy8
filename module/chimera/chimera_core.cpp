@@ -31,6 +31,7 @@
 #include <waterbox_slots.h>
 
 #include "chimera_core.h"
+#include "gl-bridge.h"
 
 #ifdef CHIMERA_GUEST
 /* std::call_once ABI bridge. The Alpine LLVM objects were compiled against a
@@ -95,6 +96,16 @@ void SDL_ChimeraTimerTick(void);
  * away from SDL's. */
 typedef struct OSMesaContextRec *OSMesaContext;
 void *OSMesaGetProcAddress(const char *name);
+OSMesaContext OSMesaCreateContextAttribs(const int *attribList, OSMesaContext sharelist);
+int OSMesaMakeCurrent(OSMesaContext ctx, void *buffer, unsigned int type, int width, int height);
+void OSMesaDestroyContext(OSMesaContext ctx);
+
+/* Chimera's GL bridge (waterbox/gl-bridge): generated guest wrappers that
+ * send Ren'Py's GL calls to the host's context when the project asks for
+ * hardware drawing. */
+bool chimera_gl_install(chimera_gl_bridge_fn bridge);
+void *chimera_gl_lookup(const char *name);
+uint64_t chimera_gl_context_id(void);
 }
 
 /* this core's windows in Chimera's Emulator menu: miniBox's ready-made ones */
@@ -119,6 +130,14 @@ struct ChimeraState g_state;
 /* Chimera's drawing switch, in no savestate: a Turbo seek turns it off, and a
  * state stored on the way must be the bytes of one stored while playing. */
 ECL_INVISIBLE uint32_t chimera_render_enabled = 1;
+/* The GPU bridge's callback and the screen framebuffer are host-side state:
+ * not part of the machine's savestate. */
+ECL_INVISIBLE static uint64_t g_gpu_bridge_cb;
+ECL_INVISIBLE static int g_gl_bridge;
+ECL_INVISIBLE static unsigned int g_gl_screen_fbo;
+ECL_INVISIBLE static unsigned int g_gl_screen_rb;
+ECL_INVISIBLE static unsigned int g_gl_screen_ds;
+ECL_INVISIBLE static int g_state_loaded;
 static char load_error_buf[512];
 static int started_once = 0;
 static int focus_sent = 0;
@@ -158,6 +177,60 @@ static PFN_glBindBuffer p_glBindBuffer = nullptr;
 static PFN_glPixelStorei p_glPixelStorei = nullptr;
 static PFN_glFinish p_glFinish = nullptr;
 
+/* Redirects OpenGL's default framebuffer (0) to the framebuffer the core
+ * creates for the host bridge, which has no default framebuffer of its own. */
+static void bridge_bind_framebuffer(unsigned int target, unsigned int fbo)
+{
+	static PFN_glBindFramebuffer real;
+	if (!real)
+		real = (PFN_glBindFramebuffer)chimera_gl_lookup("glBindFramebuffer");
+	if (!real)
+		return;
+	if (g_gl_screen_fbo && fbo == 0)
+		fbo = g_gl_screen_fbo;
+	real(target, fbo);
+}
+
+/* OSMesa entry points are wrapped so SDL's dummy driver makes no OSMesa
+ * context while the GPU bridge is active, and its GL lookups return the
+ * bridge wrappers instead. */
+extern "C" {
+OSMesaContext __real_OSMesaCreateContextAttribs(const int *attribList, OSMesaContext sharelist);
+int __real_OSMesaMakeCurrent(OSMesaContext ctx, void *buffer, unsigned int type, int width, int height);
+void __real_OSMesaDestroyContext(OSMesaContext ctx);
+void *__real_OSMesaGetProcAddress(const char *name);
+
+OSMesaContext __wrap_OSMesaCreateContextAttribs(const int *attribList, OSMesaContext sharelist)
+{
+	static char fake_context;
+	if (g_gl_bridge)
+		return (OSMesaContext)&fake_context;
+	return __real_OSMesaCreateContextAttribs(attribList, sharelist);
+}
+
+int __wrap_OSMesaMakeCurrent(OSMesaContext ctx, void *buffer, unsigned int type, int width, int height)
+{
+	if (g_gl_bridge)
+		return 1;
+	return __real_OSMesaMakeCurrent(ctx, buffer, type, width, height);
+}
+
+void __wrap_OSMesaDestroyContext(OSMesaContext ctx)
+{
+	if (!g_gl_bridge)
+		__real_OSMesaDestroyContext(ctx);
+}
+
+void *__wrap_OSMesaGetProcAddress(const char *name)
+{
+	if (!g_gl_bridge)
+		return __real_OSMesaGetProcAddress(name);
+	if (strcmp(name, "glBindFramebuffer") == 0)
+		return (void *)bridge_bind_framebuffer;
+	return chimera_gl_lookup(name);
+}
+}
+
 #define GL_READ_FRAMEBUFFER 0x8CA9u
 #define GL_READ_FRAMEBUFFER_BINDING 0x8CAAu
 #define GL_FRAMEBUFFER 0x8D40u
@@ -167,6 +240,79 @@ static PFN_glFinish p_glFinish = nullptr;
 #define GL_PACK_ROW_LENGTH 0x0D02u
 #define GL_BGRA 0x80E1u
 #define GL_UNSIGNED_BYTE 0x1401u
+#define GL_RENDERBUFFER 0x8D41u
+#define GL_COLOR_ATTACHMENT0 0x8CE0u
+#define GL_DEPTH_STENCIL_ATTACHMENT 0x821Au
+#define GL_RGBA8 0x8058u
+#define GL_DEPTH24_STENCIL8 0x88F0u
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5u
+
+typedef void (*PFN_glGenFramebuffers)(int, unsigned int *);
+typedef void (*PFN_glGenRenderbuffers)(int, unsigned int *);
+typedef void (*PFN_glBindRenderbuffer)(unsigned int, unsigned int);
+typedef void (*PFN_glRenderbufferStorage)(unsigned int, unsigned int, int, int);
+typedef void (*PFN_glFramebufferRenderbuffer)(unsigned int, unsigned int, unsigned int, unsigned int);
+typedef unsigned int (*PFN_glCheckFramebufferStatus)(unsigned int);
+typedef unsigned char (*PFN_glIsFramebuffer)(unsigned int);
+typedef unsigned char (*PFN_glIsRenderbuffer)(unsigned int);
+
+/* Makes the framebuffer Ren'Py's default framebuffer is redirected to. The
+ * bridge's surfaceless context has no framebuffer 0, so the screen is a
+ * renderbuffer here, large enough for the core's picture capacity. */
+static int bridge_init_screen(void)
+{
+	PFN_glGenFramebuffers gen_framebuffers;
+	PFN_glGenRenderbuffers gen_renderbuffers;
+	PFN_glBindFramebuffer bind_framebuffer;
+	PFN_glBindRenderbuffer bind_renderbuffer;
+	PFN_glRenderbufferStorage renderbuffer_storage;
+	PFN_glFramebufferRenderbuffer framebuffer_renderbuffer;
+	PFN_glCheckFramebufferStatus check_status;
+	PFN_glIsFramebuffer is_framebuffer;
+	PFN_glIsRenderbuffer is_renderbuffer;
+	unsigned int fbo = g_gl_screen_fbo, rb = g_gl_screen_rb, ds = g_gl_screen_ds;
+
+	gen_framebuffers = (PFN_glGenFramebuffers)chimera_gl_lookup("glGenFramebuffers");
+	gen_renderbuffers = (PFN_glGenRenderbuffers)chimera_gl_lookup("glGenRenderbuffers");
+	bind_framebuffer = (PFN_glBindFramebuffer)chimera_gl_lookup("glBindFramebuffer");
+	bind_renderbuffer = (PFN_glBindRenderbuffer)chimera_gl_lookup("glBindRenderbuffer");
+	renderbuffer_storage = (PFN_glRenderbufferStorage)chimera_gl_lookup("glRenderbufferStorage");
+	framebuffer_renderbuffer = (PFN_glFramebufferRenderbuffer)chimera_gl_lookup("glFramebufferRenderbuffer");
+	check_status = (PFN_glCheckFramebufferStatus)chimera_gl_lookup("glCheckFramebufferStatus");
+	is_framebuffer = (PFN_glIsFramebuffer)chimera_gl_lookup("glIsFramebuffer");
+	is_renderbuffer = (PFN_glIsRenderbuffer)chimera_gl_lookup("glIsRenderbuffer");
+	if (!gen_framebuffers || !gen_renderbuffers || !bind_framebuffer ||
+	    !bind_renderbuffer || !renderbuffer_storage || !framebuffer_renderbuffer ||
+	    !check_status)
+		return 0;
+
+	/* After a state load the host context may be new: names up to the
+	 * restored marks exist as empty stand-ins, so reuse our old names when
+	 * they are still there (keeps Ren'Py's restored default_fbo name equal
+	 * to the screen framebuffer). */
+	if (!fbo || !is_framebuffer || !is_framebuffer(fbo))
+		gen_framebuffers(1, &fbo);
+	if (!rb || !is_renderbuffer || !is_renderbuffer(rb))
+		gen_renderbuffers(1, &rb);
+	if (!ds || !is_renderbuffer || !is_renderbuffer(ds))
+		gen_renderbuffers(1, &ds);
+
+	bind_framebuffer(GL_FRAMEBUFFER, fbo);
+	bind_renderbuffer(GL_RENDERBUFFER, rb);
+	renderbuffer_storage(GL_RENDERBUFFER, GL_RGBA8, CHIMERA_MAX_WIDTH, CHIMERA_MAX_HEIGHT);
+	framebuffer_renderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
+	bind_renderbuffer(GL_RENDERBUFFER, ds);
+	renderbuffer_storage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, CHIMERA_MAX_WIDTH, CHIMERA_MAX_HEIGHT);
+	framebuffer_renderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, ds);
+	if (check_status(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+		fprintf(stderr, "chimera gl: screen framebuffer is not complete\n");
+		return 0;
+	}
+	g_gl_screen_fbo = fbo;
+	g_gl_screen_rb = rb;
+	g_gl_screen_ds = ds;
+	return 1;
+}
 
 static void load_gl_funcs(void)
 {
@@ -207,7 +353,7 @@ static void readback_picture(void)
 		p_glGetIntegerv(GL_PACK_ROW_LENGTH, &pack_row_length);
 	}
 	if (p_glBindFramebuffer)
-		p_glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+		p_glBindFramebuffer(GL_READ_FRAMEBUFFER, g_gl_bridge ? g_gl_screen_fbo : 0);
 	if (p_glBindBuffer)
 		p_glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 	if (p_glPixelStorei) {
@@ -222,7 +368,8 @@ static void readback_picture(void)
 	if (p_glBindBuffer)
 		p_glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
 	if (p_glBindFramebuffer)
-		p_glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fb);
+		p_glBindFramebuffer(GL_READ_FRAMEBUFFER,
+			(g_gl_bridge && read_fb == 0) ? (int)g_gl_screen_fbo : read_fb);
 
 	if (!chimera_render_enabled)
 		return;
@@ -605,6 +752,17 @@ ECL_EXPORT int Init(void)
 		return 0;
 	}
 
+	g_gl_bridge = 0;
+	g_gl_screen_fbo = 0;
+	g_gl_screen_rb = 0;
+	g_gl_screen_ds = 0;
+	g_state_loaded = 0;
+	if (g_gpu_bridge_cb && chimera_gl_install((chimera_gl_bridge_fn)g_gpu_bridge_cb)) {
+		g_gl_bridge = 1;
+		if (!bridge_init_screen())
+			g_gl_bridge = 0;
+	}
+
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
@@ -642,6 +800,16 @@ ECL_EXPORT int Init(void)
 ECL_EXPORT const char *GetLoadError(void)
 {
 	return load_error_buf;
+}
+
+ECL_EXPORT void SetGpuBridge(uint64_t dispatch)
+{
+	g_gpu_bridge_cb = dispatch;
+}
+
+ECL_EXPORT void StateLoaded(void)
+{
+	g_state_loaded = 1;
 }
 
 ECL_EXPORT void SetButton(int32_t index, int32_t state)
@@ -825,6 +993,22 @@ ECL_EXPORT const uint8_t *GetSaveDataFileBuffer(int32_t i)
 } /* extern "C" */
 
 /* ---- the Python module `chimera` --------------------------------------- */
+/* Called by Ren'Py's interaction loop at a safe point after a savestate load:
+ * remakes the screen framebuffer for the fresh bridge context and reports that
+ * Ren'Py should drop its cached GL objects and redraw the scene. */
+static PyObject *py_take_gl_rebuild(PyObject *self, PyObject *args)
+{
+	(void)self; (void)args;
+	if (!g_state_loaded)
+		Py_RETURN_FALSE;
+	g_state_loaded = 0;
+	if (!g_gl_bridge)
+		Py_RETURN_FALSE;
+	if (!bridge_init_screen())
+		Py_RETURN_FALSE;
+	Py_RETURN_TRUE;
+}
+
 static PyObject *py_frame_yield(PyObject *self, PyObject *args)
 {
 	(void)self; (void)args;
@@ -852,6 +1036,7 @@ static PyObject *py_urandom(PyObject *self, PyObject *args)
 
 static PyMethodDef chimera_methods[] = {
 	{"frame_yield", py_frame_yield, METH_NOARGS, "Park the game thread until the next frame."},
+	{"take_gl_rebuild", py_take_gl_rebuild, METH_NOARGS, "True once after a load that needs the bridge screen rebuilt."},
 	{"urandom", py_urandom, METH_VARARGS, "Deterministic bytes from the machine's entropy stream."},
 	{nullptr, nullptr, 0, nullptr},
 };
