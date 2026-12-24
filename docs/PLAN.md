@@ -189,7 +189,8 @@ need.
 Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
 1.2.0, miniBox `3a483f31a58f`, Ren'Py 8.5.3.26051504, Python 3.12.8,
 Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
-checks below were rerun on 2026-12-24 with Mesa patch 0004.
+checks below were rerun on 2026-12-24 with Mesa patch 0004 and the optional
+hardware renderer.
 
 - `waterbox/run-gate.sh -m <miniBox>`: **43 passed, 0 failed**. The probe
   (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
@@ -210,12 +211,12 @@ checks below were rerun on 2026-12-24 with Mesa patch 0004.
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,658,313 bytes,
-  SHA1 `3f3edcad5fd0ad7aa3036fae8596a764284741b4`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,672,175 bytes,
+  SHA1 `3e408aaa0f8e9c132e13140f49f6616c2d90d386`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `21b6b5599eeb+local` from clean
-  commit `21b6b5599eeb` (Mesa patch 0004).
+  below rsp). The build recorded `version` `ec3fc5a66c43+local` from clean
+  commit `ec3fc5a66c43` (Mesa patch 0004 and the hardware renderer).
 - **Rendering speed (`mesa-patches/0004`).** Measured with a local native
   timing harness linked from the same core, Ren'Py and Mesa objects (100
   frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
@@ -229,8 +230,25 @@ checks below were rerun on 2026-12-24 with Mesa patch 0004.
   fps in the probe and Snoot/Wani. Frames where Ren'Py does not redraw stay
   about 1.4 ms. Startup time is unchanged; the gate still matches native and
   sandbox pictures, sound and lines bit for bit.
+- **Hardware renderer (`opengl-hw`, GPU bridge).** Measured through
+  Chimera's `chimera-run` on the same laptop with the host's Mesa 26.3.2 on
+  AMD Radeon Vega 10 Graphics (radeonsi, compatibility profile 4.6):
+  subtracting the one-frame startup run, the probe's 299 frames cost 40.1
+  ms per frame in software and 7.2 ms per frame with `opengl-hw` (5.6x);
+  Snoot Game's 249 frames cost 39.0 ms per frame in software and 10.2 ms
+  per frame with `opengl-hw` (3.8x). Frame 299 of the probe differs from
+  software in 265 of 921,600 pixels, every one by 1/255; Snoot Game's
+  60-frame screenshot differs from software in 880 of 1,700,742 pixels by
+  1/255. The renderer string is `AMD Radeon Vega 10 Graphics (radeonsi,
+  raven, ACO, DRM 3.64) / 4.6 (Compatibility Profile) Mesa 26.3.2`. A
+  state saved at probe frame 10 and loaded in a new process with `--gpu`,
+  advanced one frame, matched the straight run's frame 11 pixel for pixel;
+  `--gpu --check-turbo-states 150,250,299` reported all three states the
+  same (four runs of 299 frames in 7.66 s). Without Chimera's bridge or a
+  driver context the core falls back to software.
 - **Real games in Chimera's window** (`chimera-mode: window`, Chimera build
-  `3422b18d5109`, the package above through its MCP server): the four game
+  `3422b18d5109`, the package from commit `21b6b55` before the optional GPU
+  renderer, through its MCP server): the four game
   `.zip` archives in `tests/games-local` were opened where they lie (linked
   beside project files, never repacked, modified or extracted; their SHA1s
   are the same before and after). Date Ariane 2 Demo (Ren'Py 8.3.6) main
@@ -269,3 +287,9 @@ Not yet proved:
   the probe cover the frame-by-frame native/sandbox equivalence.
 - The repository has its local initial commit and submodule manifest; it
   has no remote CI workflow yet, and the package is not published.
+- The `opengl-hw` hardware renderer was checked through Chimera's headless
+  runner on one Linux machine with an AMD radeonsi driver (Mesa 26.3.2),
+  not in the window frontend or on Windows, macOS or another GPU driver.
+  GPU pictures and movies are explicitly not deterministic; software
+  remains the default and the deterministic gate and frontend checks run
+  in software.
