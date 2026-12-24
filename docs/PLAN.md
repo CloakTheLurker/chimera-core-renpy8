@@ -115,7 +115,10 @@ need.
   pure Python modules stored as `.pyc`), `/game` from the mounted zip, and
   in-memory `/user`, `/tmp` and `/renpy` overlay (`/renpy` and `/py` are
   read-only; Ren'Py's common scripts whose SDK precompiled copy does not
-  match are compiled in memory and not written back). Logs go to
+  match are compiled in memory and not written back). Compressed game
+  entries are inflated in chunks; a `.rpa` generation check streams only
+  the header, and a `.rpyc` check inspects the slot Ren'Py would load.
+  Logs go to
   `/dev/null` with the console kept; the shader cache is off; `/user/logs`
   exists empty at power-on and directory listings are sorted. Export Save
   Data exports `/user` files; the `savedata` slot seeds them back
@@ -194,7 +197,8 @@ Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
 1.2.0, miniBox `3a483f31a58f`, Ren'Py 8.5.3.26051504, Python 3.12.8,
 Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
 checks below were rerun on 2026-12-24 with Mesa patch 0004, the optional
-hardware renderer and Ren'Py's pure Python modules stored as bytecode.
+hardware renderer, Ren'Py's pure Python modules stored as bytecode and the
+large-game startup archive and script checks.
 
 - `waterbox/run-gate.sh -m <miniBox>`: **43 passed, 0 failed**. The probe
   (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
@@ -215,13 +219,14 @@ hardware renderer and Ren'Py's pure Python modules stored as bytecode.
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 60,361,888 bytes,
-  SHA1 `9b4f9085df483a3d16d7baf89a903701b0f8441a`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 60,361,819 bytes,
+  SHA1 `3540ebcfa310c9014572e938b1bf9d1d78e4eac2`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `3fed14c51ba0+local` from clean
-  commit `3fed14c51ba0` (Ren'Py's pure Python modules as bytecode, on top
-  of Mesa patch 0004 and the hardware renderer).
+  below rsp). The build recorded `version` `4264e26756d3+local` from clean
+  commit `4264e26756d3` (large-game archive and script checks, Ren'Py's
+  pure Python modules as bytecode, on top of Mesa patch 0004 and the
+  hardware renderer).
 - **Rendering speed (`mesa-patches/0004`).** Measured with a local native
   timing harness linked from the same core, Ren'Py and Mesa objects (100
   frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
@@ -246,6 +251,20 @@ hardware renderer and Ren'Py's pure Python modules stored as bytecode.
   each), and the package grew by 689,713 bytes. Snoot Game's one-frame
   startup is dominated by opening its 268 MB zip and varied widely
   (about 10.5-18 s) in both variants, so it did not give a stable ratio.
+- **Large-game startup (`chimera_vfs.cpp`).** Native-reference one-frame
+  runs of local game archives read in place (original archives linked into
+  temporary project directories and never modified), alternating old and
+  new binaries three times each. Date Ariane 2 demo (266 MB `.rpa`
+  compressed inside the 298 MB game zip, 15 `.rpyc`): 7.45 s to 6.12 s mean
+  (17.8% less), peak RSS 825,768 KB to 635,108 KB. Strip Crazy Eights 2.0
+  (140 MB `.rpa`, 4 `.rpyc`): 4.57 s to 3.77 s mean (17.4% less), RSS
+  587,028 KB to 462,124 KB. Snoot Game (430 `.rpyc`, 268 MB zip): 10.19 s
+  to 9.71 s mean (4.7% less). Probe: 2.04 s to 2.04 s. The final
+  video/tail hashes matched before and after on all four. The `.rpa` check
+  now inflates only the 40-byte header, `.rpyc` checks the slot Ren'Py
+  would load (slot 2, else slot 1), marker searches use memchr on the
+  first pattern byte, and the payload buffer is reused; `zip_read_entry`
+  streams input chunks instead of allocating the compressed entry too.
 - **Hardware renderer (`opengl-hw`, GPU bridge).** Measured through
   Chimera's `chimera-run` on the same laptop with the host's Mesa 26.3.2 on
   AMD Radeon Vega 10 Graphics (radeonsi, compatibility profile 4.6):
@@ -314,7 +333,8 @@ Not yet proved:
 - The window run is Linux only. The package has not been run on Windows or
   macOS, or through the keybind-adoption check. Startup time was measured
   on the native reference; the sandbox package's startup was checked only
-  functionally by the gate and frontend.
+  functionally by the gate and frontend, and the large-game timings stop
+  after one frame rather than playing through the games.
 - The real games were played through startup, menus, first dialogue and
   input/savestate checks, not complete playthroughs; Ren'Py's tutorial and
   the probe cover the frame-by-frame native/sandbox equivalence.
