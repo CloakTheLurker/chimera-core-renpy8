@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds runtime_pak.bin: the Python standard library (as .pyc), the pure
-Python half of Ren'Py, Ren'Py's common scripts and assets, and the two pure
-Python packages Ren'Py imports (six and ecdsa), in one compressed archive.
+"""Builds runtime_pak.bin: the Python standard library and Ren'Py's pure
+Python modules (as .pyc), Ren'Py's common scripts and assets, and the two
+pure Python packages Ren'Py imports (six and ecdsa), in one compressed archive.
 
 Usage: build_runtime.py <host-python-prefix> <renpy-src> <deps-dir> <out.bin>
 
@@ -108,8 +108,19 @@ for root, dirs, files in os.walk(rp):
         if name.endswith(".py") or in_common:
             data = open(full, "rb").read()
             if name.endswith(".py") and not in_common:
-                # syntax-checked, left as source; Python compiles it in memory
-                pass
+                # Ren'Py's pure Python modules are imported on every start;
+                # ship them as compiled bytecode so Python does not compile
+                # their source in memory each time.
+                key = rel[:-3] + ".pyc"
+                cfile = os.path.join(tmp, "crp" + str(len(entries)) + ".pyc")
+                try:
+                    py_compile.compile(full, cfile=cfile, dfile="/" + rel,
+                                       doraise=False,
+                                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+                    add(key, open(cfile, "rb").read())
+                    continue
+                except Exception:
+                    pass
             add(rel, data)
             if in_common and name.endswith((".rpy", ".rpym")):
                 sub = rel[len("renpy/common/"):]
