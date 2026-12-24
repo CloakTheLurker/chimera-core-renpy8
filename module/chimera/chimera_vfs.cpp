@@ -447,6 +447,71 @@ static void zip_add_children(const char *dirpath, std::vector<std::string> &name
 	}
 }
 
+/* Read only the first `want` uncompressed bytes of a zip entry. Compressed
+ * archives (a game's .rpa can be hundreds of megabytes) are streamed just
+ * far enough to produce the header instead of inflating the whole entry. */
+static int zip_read_prefix_entry(int fd, const ZipEntry *e, uint8_t *out, size_t want, size_t *got)
+{
+	*got = 0;
+	if (want == 0 || e->usize == 0)
+		return 0;
+	size_t need = e->usize < (uint64_t)want ? (size_t)e->usize : want;
+	if (e->method == 0) {
+		if (host_pread(fd, out, need, (int64_t)e->data_off) != (ssize_t)need)
+			return 0;
+		*got = need;
+		return 1;
+	}
+	if (e->method != 8)
+		return 0;
+	z_stream strm;
+	memset(&strm, 0, sizeof strm);
+	if (inflateInit2(&strm, -MAX_WBITS) != Z_OK)
+		return 0;
+	uint8_t inbuf[4096];
+	uint64_t off = 0;
+	size_t produced = 0;
+	int rc = Z_OK;
+	while (produced < need && off < e->csize) {
+		size_t chunk = (size_t)(e->csize - off);
+		if (chunk > sizeof inbuf)
+			chunk = sizeof inbuf;
+		if (host_pread(fd, inbuf, chunk, (int64_t)(e->data_off + off)) != (ssize_t)chunk) {
+			rc = Z_DATA_ERROR;
+			break;
+		}
+		off += chunk;
+		strm.next_in = inbuf;
+		strm.avail_in = (uInt)chunk;
+		while (strm.avail_in > 0 && produced < need) {
+			strm.next_out = out + produced;
+			strm.avail_out = (uInt)(need - produced);
+			rc = inflate(&strm, Z_SYNC_FLUSH);
+			produced = (size_t)(strm.next_out - out);
+			if (rc == Z_STREAM_END)
+				break;
+			if (rc == Z_BUF_ERROR) {
+				if (strm.avail_in == 0) {
+					rc = Z_OK;
+					break;
+				}
+				break;
+			}
+			if (rc != Z_OK)
+				break;
+			if (strm.avail_out == 0)
+				break;
+		}
+		if (rc == Z_STREAM_END || rc != Z_OK)
+			break;
+	}
+	inflateEnd(&strm);
+	if (produced < 8 || rc != Z_OK)
+		return 0;
+	*got = produced;
+	return 1;
+}
+
 static int zip_read_entry(int fd, const ZipEntry *e, uint8_t **out, size_t *out_size)
 {
 	*out = nullptr;
@@ -469,30 +534,49 @@ static int zip_read_entry(int fd, const ZipEntry *e, uint8_t **out, size_t *out_
 		free(dst);
 		return 0;
 	}
-	uint8_t *src = (uint8_t *)malloc((size_t)e->csize + 1);
-	if (!src) {
-		free(dst);
-		return 0;
-	}
-	if (e->csize && host_pread(fd, src, (size_t)e->csize, (int64_t)e->data_off) != (ssize_t)e->csize) {
-		free(src);
-		free(dst);
-		return 0;
-	}
 	z_stream zs;
 	memset(&zs, 0, sizeof zs);
-	zs.next_in = src;
-	zs.avail_in = (uInt)e->csize;
 	zs.next_out = dst;
 	zs.avail_out = (uInt)e->usize;
 	int r = inflateInit2(&zs, -MAX_WBITS);
 	int ok = 0;
 	if (r == Z_OK) {
-		r = inflate(&zs, Z_FINISH);
-		ok = (r == Z_STREAM_END) || (r == Z_OK && zs.total_out == e->usize);
+		uint8_t inbuf[32768];
+		uint64_t in_off = 0;
+		while (e->usize == 0 || zs.avail_out > 0) {
+			if (zs.avail_in == 0) {
+				if (in_off >= e->csize)
+					break;
+				size_t chunk = (size_t)(e->csize - in_off);
+				if (chunk > sizeof inbuf)
+					chunk = sizeof inbuf;
+				if (host_pread(fd, inbuf, chunk, (int64_t)(e->data_off + in_off)) != (ssize_t)chunk)
+					break;
+				in_off += chunk;
+				zs.next_in = inbuf;
+				zs.avail_in = (uInt)chunk;
+			}
+			r = inflate(&zs, Z_NO_FLUSH);
+			if (r == Z_STREAM_END) {
+				ok = (zs.total_out == e->usize);
+				break;
+			}
+			if (r == Z_BUF_ERROR) {
+				if (zs.avail_in == 0 && in_off < e->csize)
+					continue;
+				break;
+			}
+			if (r != Z_OK)
+				break;
+			if (zs.avail_out == 0) {
+				ok = 1;
+				break;
+			}
+			if (zs.avail_in == 0 && in_off >= e->csize)
+				break;
+		}
 		inflateEnd(&zs);
 	}
-	free(src);
 	if (!ok) {
 		free(dst);
 		return 0;
@@ -1402,35 +1486,35 @@ int chimera_vfs_seed_savedata(void)
 }
 
 /* ---- detection: the script generation and the archive generation -------- */
-static int payload_has_u32(const uint8_t *p, size_t n, uint32_t v)
-{
-	uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
-	for (size_t i = 0; i + 4 <= n; i++)
-		if (p[i] == b[0] && p[i + 1] == b[1] && p[i + 2] == b[2] && p[i + 3] == b[3])
-			return 1;
-	return 0;
-}
-
-static int payload_has(const uint8_t *p, size_t n, const uint8_t *pat, size_t plen)
-{
-	if (plen == 0 || n < plen)
-		return 0;
-	for (size_t i = 0; i + plen <= n; i++)
-		if (memcmp(p + i, pat, plen) == 0)
-			return 1;
-	return 0;
-}
-
 /* the marker Ren'Py 8.6 (SDL3) adds to a script's data: the parsed
- * expressions table's key in the pickled data dict */
+ * expressions table's key in the pickled data dict. payload_find skips by
+ * memchr on the pattern's first byte; the scan runs over whole script data. */
 static int payload_find(const uint8_t *p, size_t n, const uint8_t *pat, size_t plen)
 {
 	if (plen == 0 || n < plen)
 		return -1;
-	for (size_t i = 0; i + plen <= n; i++)
-		if (memcmp(p + i, pat, plen) == 0)
-			return (int)i;
+	size_t i = 0;
+	while (i + plen <= n) {
+		const uint8_t *q = (const uint8_t *)memchr(p + i, pat[0], n - i - plen + 1);
+		if (!q)
+			return -1;
+		size_t at = (size_t)(q - p);
+		if (plen == 1 || memcmp(q + 1, pat + 1, plen - 1) == 0)
+			return (int)at;
+		i = at + 1;
+	}
 	return -1;
+}
+
+static int payload_has_u32(const uint8_t *p, size_t n, uint32_t v)
+{
+	uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
+	return payload_find(p, n, b, 4) >= 0;
+}
+
+static int payload_has(const uint8_t *p, size_t n, const uint8_t *pat, size_t plen)
+{
+	return payload_find(p, n, pat, plen) >= 0;
 }
 
 /* Python 2 pickles write str values as BINSTRING/SHORT_BINSTRING (T/U).
@@ -1538,6 +1622,7 @@ static int payload_is_86(const uint8_t *p, size_t n)
 int chimera_vfs_scan_generation(char *err, size_t errsz)
 {
 	int saw_script = 0;
+	std::vector<uint8_t> payload;
 	for (uint32_t i = 0; i < zip_count; i++) {
 		const char *n = zip_entries[i].name;
 		size_t len = strlen(n);
@@ -1555,6 +1640,9 @@ int chimera_vfs_scan_generation(char *err, size_t errsz)
 				return 0;
 			}
 			int new_game = 0, old_game = 0;
+			uint32_t s_start[3] = {0, 0, 0};
+			uint32_t s_clen[3] = {0, 0, 0};
+			uint8_t s_have[3] = {0, 0, 0};
 			uint32_t pos = 10;
 			while (pos + 12 <= size) {
 				uint32_t slot = rd32(data + pos);
@@ -1563,24 +1651,33 @@ int chimera_vfs_scan_generation(char *err, size_t errsz)
 				if (slot == 0)
 					break;
 				if ((slot == 1 || slot == 2) && start + clen <= size) {
-					uLongf dlen = (uLongf)size * 8 + 1024;
-					uint8_t *out = (uint8_t *)malloc(dlen);
-					if (out) {
-						int r = uncompress(out, &dlen, data + start, clen);
-						if (r == Z_OK) {
-							/* Python 2 pickles with protocol 2 (Ren'Py 7.x);
-							 * Python 3 with protocol 5 (Ren'Py 8.x) */
-							if (dlen >= 2 && out[0] == 0x80 && out[1] == 0x02 && payload_is_python2(out, (size_t)dlen))
-								old_game = 1;
-							if (payload_is_86(out, dlen))
-								new_game = 1;
-							if (payload_has_u32(out, dlen, 5004000u) || payload_has_u32(out, dlen, 5006000u))
-								new_game = 1;
-						}
-						free(out);
-					}
+					s_have[slot] = 1;
+					s_start[slot] = start;
+					s_clen[slot] = clen;
 				}
 				pos += 12;
+			}
+			/* Ren'Py loads slot 2 first and falls back to slot 1. */
+			for (int want = 2; want >= 1; want--) {
+				if (!s_have[want])
+					continue;
+				size_t cap = (size_t)size * 8 + 1024;
+				if (payload.size() < cap)
+					payload.resize(cap);
+				uLongf dlen = (uLongf)payload.size();
+				int r = uncompress(payload.data(), &dlen, data + s_start[want], s_clen[want]);
+				if (r != Z_OK)
+					continue;
+				const uint8_t *out = payload.data();
+				/* Python 2 pickles with protocol 2 (Ren'Py 7.x);
+				 * Python 3 with protocol 5 (Ren'Py 8.x) */
+				if (dlen >= 2 && out[0] == 0x80 && out[1] == 0x02 && payload_is_python2(out, (size_t)dlen))
+					old_game = 1;
+				if (payload_is_86(out, dlen))
+					new_game = 1;
+				if (payload_has_u32(out, dlen, 5004000u) || payload_has_u32(out, dlen, 5006000u))
+					new_game = 1;
+				break;
 			}
 			free(data);
 			if (new_game) {
@@ -1596,22 +1693,11 @@ int chimera_vfs_scan_generation(char *err, size_t errsz)
 		} else if (len > 4 && strcmp(n + len - 4, ".rpa") == 0) {
 			uint8_t hdr[40];
 			ZipEntry *e = &zip_entries[i];
-			int got = 0;
-			if (e->usize >= 8) {
-				if (e->method == 0) {
-					got = host_pread(g_state.game_fd, hdr, 40 < e->usize ? 40 : (size_t)e->usize, (int64_t)e->data_off) >= 8;
-				} else if (e->method == 8) {
-					uint8_t *raw = nullptr;
-					size_t rawsize = 0;
-					if (zip_read_entry(g_state.game_fd, e, &raw, &rawsize)) {
-						if (rawsize >= 8) {
-							memcpy(hdr, raw, 40 < rawsize ? 40 : rawsize);
-							got = 1;
-						}
-						free(raw);
-					}
-				}
-			}
+			size_t hlen = 0;
+			int got = e->usize >= 8 &&
+				zip_read_prefix_entry(g_state.game_fd, e, hdr,
+					(size_t)(e->usize < sizeof hdr ? e->usize : sizeof hdr), &hlen) &&
+				hlen >= 8;
 			if (got && memcmp(hdr, "RPA-", 4) == 0) {
 				int known = memcmp(hdr, "RPA-3.0 ", 8) == 0 || memcmp(hdr, "RPA-2.0 ", 8) == 0;
 				if (!known) {
