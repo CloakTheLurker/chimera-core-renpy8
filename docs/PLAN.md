@@ -159,11 +159,12 @@ need.
   Chimera's headless runner; `waterbox/build-package.sh` checks the package
   is deterministic and prints its SHA1.
 
-## Measured (2026-12-18)
+## Measured (2026-12-18, updated 2026-12-24)
 
 Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
 1.2.0, miniBox `3a483f31a58f`, Ren'Py 8.5.3.26051504, Python 3.12.8,
-Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9).
+Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
+checks below were rerun on 2026-12-24 with Mesa patch 0004.
 
 - `waterbox/run-gate.sh -m <miniBox>`: **43 passed, 0 failed**. The probe
   (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
@@ -184,12 +185,25 @@ Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9).
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,658,273 bytes,
-  SHA1 `bea7e82311eee982ed7a9114ed0a0debb25f4298`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,658,313 bytes,
+  SHA1 `3f3edcad5fd0ad7aa3036fae8596a764284741b4`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `907d657a0849-dirty+local`
-  because the fixes below are in the working tree.
+  below rsp). The build recorded `version` `21b6b5599eeb+local` from clean
+  commit `21b6b5599eeb` (Mesa patch 0004).
+- **Rendering speed (`mesa-patches/0004`).** Measured with a local native
+  timing harness linked from the same core, Ren'Py and Mesa objects (100
+  frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
+  before the patch, every redraw on the probe took about 161 ms and Snoot
+  Game's median redraw frame was 145 ms; Wani's mean frame was 106 ms and
+  Date Ariane's and Ren'Py's tutorial redraw frames were 172-225 ms. With
+  llvmpipe reporting no anisotropic filtering (so Ren'Py keeps isotropic
+  filtering), probe redraws are 37-38 ms, Snoot's median redraw is 37 ms,
+  Wani's mean is 29 ms (median 37 ms), and Date Ariane/tutorial redraw
+  frames are 38-41 ms: about four times faster, 26-34 fps instead of 6-10
+  fps in the probe and Snoot/Wani. Frames where Ren'Py does not redraw stay
+  about 1.4 ms. Startup time is unchanged; the gate still matches native and
+  sandbox pictures, sound and lines bit for bit.
 - **Real games in Chimera's window** (`chimera-mode: window`, Chimera build
   `3422b18d5109`, the package above through its MCP server): the four game
   `.zip` archives in `tests/games-local` were opened where they lie (linked
