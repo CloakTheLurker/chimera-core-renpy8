@@ -207,13 +207,16 @@ Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
 Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
 checks below were rerun on 2026-12-24 with Mesa patches 0004-0006 and
 NDEBUG, the optional hardware renderer, Ren'Py's pure Python modules stored
-as bytecode, the large-game startup archive and script checks, and the
-software texture filtering settings.
+as bytecode, the large-game startup archive and script checks, the
+software texture filtering settings, and the mouse alignment fix.
 
-- `waterbox/run-gate.sh -m <miniBox>`: **48 passed, 0 failed**. The probe
-  (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
-  native reference frame by frame in pictures, sound, steps and lines. The
-  gate also passes save+load before every frame on the probe and the
+- `waterbox/run-gate.sh -m <miniBox>`: **51 passed, 0 failed**. The probe
+  (130 frames, 43 printed lines), the probe changing its resolution at
+  runtime (1600x900) and Ren'Py's tutorial (600 frames) match the native
+  reference frame by frame in pictures, sound, steps and lines. The resize
+  leg checks that Mouse X 60000 / Mouse Y 50000 lands at virtual 1171,548
+  after the change (drawable 1600x900) and the readback picture is 1600x900.
+  The gate also passes save+load before every frame on the probe and the
   tutorial's first 160 frames, session reload in a new host, turbo-state
   equality at frames 150, 250 and 299, the fixed clock and frame rate,
   stalled host, keyboard and mouse input, save-data export and seeding,
@@ -231,16 +234,32 @@ software texture filtering settings.
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,838,213 bytes,
-  SHA1 `7d991c4a195fa582b48d89080e6eee1040663c43`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,838,433 bytes,
+  SHA1 `f44f2071b3f95c0a3c827dcae6117d35c0fa7257`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `998aff7f18f3+local` from clean
-  commit `998aff7f18f3` (Mesa NDEBUG and SSE2 fast paths, on top of the
-  software filtering settings, large-game startup checks, Ren'Py's pure
-  Python modules as bytecode, Mesa patch 0004 and the hardware renderer).
-  NDEBUG also removed the assertion code from the core, shrinking the
-  package by 524,223 bytes.
+  below rsp). The build recorded `version` `cc3a84c8ab51+local` from clean
+  commit `cc3a84c8ab5118807007cd6131edd3fb444475f3` (the mouse alignment fix
+  and default mouse-axis bindings, on top of Mesa NDEBUG and SSE2 fast
+  paths, the software filtering settings, large-game startup checks,
+  Ren'Py's pure Python modules as bytecode, Mesa patch 0004 and the
+  hardware renderer). Chimera's `test_package` contract checks on the
+  package: `all ok`.
+- **Mouse alignment at a custom resolution.** Ren'Py's GL2 renderer asks
+  SDL for the physical window size and maps mouse events from it to virtual
+  coordinates, while the core maps Mouse X/Y against the drawable size. The
+  SDL2 dummy driver kept the OSMesa drawable at the context's first size,
+  so after the game changed resolution (for example `set_physical_size`
+  from 1280x720 to 1600x900) Ren'Py read a 1600x900 window while the
+  drawable stayed 1280x720: Mouse X 60000 / Mouse Y 50000 reported virtual
+  936,439 instead of 1171,548. The driver now resizes the OSMesa buffer with
+  the SDL window (and returns the window's drawable size), and
+  `default_keybinds.json` binds Mouse X/Y to WMouse X/Y with Mult 1 and
+  Deadzone 0 so the absolute pointer drives them linearly. The gate's
+  resized probe matches native and sandbox and reports virtual 1171,548; a
+  rerecord run (save+load before every frame, 30 frames) matched the
+  straight run. The probe was stopped at 1600x900 readback with no empty
+  frame.
 - **Rendering speed (`mesa-patches/0004`).** Measured with a local native
   timing harness linked from the same core, Ren'Py and Mesa objects (100
   frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
@@ -374,8 +393,9 @@ software texture filtering settings.
 
 Not yet proved:
 
-- Chimera's package contract checks (`Chimera.TestPackages.exe`) have no
-  recorded result yet.
+- Chimera's package contract checks on a Windows test host
+  (`Chimera.TestPackages.exe`) have no recorded result yet; the Linux
+  `test_package` binary reports `all ok` on the final package.
 - The window run is Linux only. The package has not been run on Windows or
   macOS, or through the keybind-adoption check. Startup time was measured
   on the native reference; the sandbox package's startup was checked only
@@ -383,7 +403,10 @@ Not yet proved:
   after one frame rather than playing through the games. The two new
   software filtering settings were tested through the native/sandbox gate
   and native test images, not clicked through in a window frontend. The
-  `-O3`, LTO, JIT `Aggressive` and `GALLIVM_PERF` trials were measured on
+  mouse-axis alignment after a resolution change and the new default
+  Mouse X/Y bindings were checked by the native/sandbox resized-probe gate
+  and Chimera's package contract test, not clicked through in a Qt window.
+  The `-O3`, LTO, JIT `Aggressive` and `GALLIVM_PERF` trials were measured on
   the native probe harness only; the adopted NDEBUG and SSE2 paths were
   checked in the sandbox by the gate and frontend but not timed there
   separately.
