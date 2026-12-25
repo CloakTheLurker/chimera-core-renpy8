@@ -657,7 +657,7 @@ diff -ruN sdl2-pristine/src/video/dummy/SDL_nullvideo.c sdl2-work/src/video/dumm
  #define DUMMYVID_DRIVER_NAME "dummy"
  
  /* Initialization/Query functions */
-@@ -54,16 +70,120 @@
+@@ -54,16 +70,152 @@
  static int DUMMY_SetDisplayMode(_THIS, SDL_VideoDisplay * display, SDL_DisplayMode * mode);
  static void DUMMY_VideoQuit(_THIS);
  
@@ -716,12 +716,38 @@ diff -ruN sdl2-pristine/src/video/dummy/SDL_nullvideo.c sdl2-work/src/video/dumm
 +    return (SDL_GLContext)c;
 +}
 +
++/* A desktop's drawable follows its window; OSMesa's buffer does not, so
++ * when the game changes resolution the context gets a new one the size of
++ * the window. Ren'Py maps the pointer from the window's size, and the core
++ * maps Mouse X/Y against the drawable, so they must stay the same. */
++static int DUMMY_GL_Resize(_THIS, ChimeraGLContext *c, int w, int h)
++{
++    unsigned char *buf;
++    (void)_this;
++    if (w < 1) w = 1;
++    if (h < 1) h = 1;
++    if (c->w == w && c->h == h) return 0;
++    buf = (unsigned char *)SDL_calloc((size_t)w * (size_t)h, 4);
++    if (!buf) { SDL_OutOfMemory(); return -1; }
++    if (!OSMesaMakeCurrent(c->ctx, buf, CHIMERA_GL_UNSIGNED_BYTE, w, h)) {
++        SDL_free(buf);
++        SDL_SetError("OSMesa could not resize its buffer");
++        return -1;
++    }
++    SDL_free(c->buf);
++    c->buf = buf;
++    c->w = w; c->h = h;
++    return 0;
++}
++
 +static int DUMMY_GL_MakeCurrent(_THIS, SDL_Window *window, SDL_GLContext context)
 +{
 +    ChimeraGLContext *c = (ChimeraGLContext *)context;
-+    (void)_this; (void)window;
 +    if (!c) {
 +        return 0;
++    }
++    if (window && DUMMY_GL_Resize(_this, c, window->w, window->h) < 0) {
++        return -1;
 +    }
 +    if (!OSMesaMakeCurrent(c->ctx, c->buf, CHIMERA_GL_UNSIGNED_BYTE, c->w, c->h)) {
 +        SDL_SetError("OSMesa could not make its context current");
@@ -733,9 +759,15 @@ diff -ruN sdl2-pristine/src/video/dummy/SDL_nullvideo.c sdl2-work/src/video/dumm
 +static void DUMMY_GL_GetDrawableSize(_THIS, SDL_Window *window, int *w, int *h)
 +{
 +    ChimeraGLContext *c = (ChimeraGLContext *)SDL_GL_GetCurrentContext();
-+    (void)_this;
-+    if (c) { *w = c->w; *h = c->h; }
-+    else { *w = window->w; *h = window->h; }
++    if (c) {
++        if (DUMMY_GL_Resize(_this, c, window->w, window->h) < 0) {
++            *w = c->w; *h = c->h;
++            return;
++        }
++        *w = c->w; *h = c->h;
++    } else {
++        *w = window->w; *h = window->h;
++    }
 +}
 +
 +static int DUMMY_GL_SetSwapInterval(_THIS, int interval)

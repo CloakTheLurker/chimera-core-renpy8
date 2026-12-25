@@ -20,6 +20,7 @@
 #   frame rate   at 30 a frame is 1/30 s, 1470 stereo samples of sound
 #   keys         Shift and A in one frame type "A"; the held keys reach the game
 #   mouse        the pointer's place, buttons and wheel reach the game
+#   resolution   changing the window size keeps the drawable and pointer aligned
 #   save data    Export Save Data is the game's /user files; save data or its
 #                .zip in the slot is back at power-on; a bad zip is refused
 #   logs         Ren'Py's log folder exists in memory at power-on
@@ -85,6 +86,22 @@ mkwork() { # mkwork <dir> <zip> [settings] [slots-json]
 	if [ -n "${4:-}" ]; then printf '%s' "$4" > "$work/$1/slots"; else printf '{"game":["game.zip"]}' > "$work/$1/slots"; fi
 	printf '%s' "${3:-{\}}" > "$work/$1/settings"
 }
+
+# ---------------------------------------------------------------- resolution
+echo "== the probe changing its resolution at runtime"
+mkwork probe-resize "$games/probe-resize.zip"
+resize_movie=(
+	--press 1:mx=32768,my=32768:8
+	--press 12:mx=60000,my=50000:30
+)
+"$native" "$work/probe-resize" --frames 30 "${resize_movie[@]}" --frames-out "$work/probe-resize-n.frames" > "$work/rsn.txt" 2> "$work/rsn.err"
+"$wbx" "$core" "$work/probe-resize" --frames 30 "${resize_movie[@]}" --frames-out "$work/probe-resize-w.frames" > "$work/rsw.txt" 2> "$work/rsw.err"
+same resize "$work/rsn.txt" "$work/rsw.txt" "changing the resolution to 1600x900: native = sandbox, every picture, the sound and the lines printed"
+has resize "$work/rsn.txt" "vmouse=1171,548 physical=(1600, 900) drawable=(1600, 900)" "after changing to 1600x900 the pointer at Mouse X 60000/Y 50000 is virtual 1171,548"
+case "$(tail -n 1 "$work/probe-resize-n.frames")" in
+	"29 1600x900 "*) pass "resize: the picture read back after the change is 1600x900" ;;
+	*) fail "resize: the picture read back after the change is not 1600x900 ($(tail -n 1 "$work/probe-resize-n.frames"))" ;;
+esac
 
 # ---------------------------------------------------------------- the probe
 echo "== the probe (tests/probe)"

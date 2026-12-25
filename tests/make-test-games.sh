@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds the two test projects the gate runs (into build/test-games, never
-# committed): Ren'Py's own tutorial game (from extern/renpy/tutorial) and this
-# repository's probe (tests/probe), each as a zip whose top-level folder is
+# Builds the test projects the gate runs (into build/test-games, never
+# committed): Ren'Py's own tutorial game (from extern/renpy/tutorial), this
+# repository's probe (tests/probe), and a copy of the probe that changes its
+# window resolution at runtime, each as a zip whose top-level folder is
 # game/ with compiled .rpyc files. The probe's picture and sound are packed in
 # its own RPA-3.0 archive (game/probe.rpa).
 #
@@ -125,6 +126,39 @@ for n in names:
 PYPROBE
 compile_project "$probe"
 zip_game "$probe" "$out/probe.zip"
+
+# ---- the probe changing its resolution at runtime -----------------------------
+echo "make-test-games: probe-resize"
+resize="$out/probe-resize-src"
+rm -rf "$resize"
+cp -r "$probe" "$resize"
+python3 - "$resize/game/script.rpy" <<'PYRESIZE'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = """        global probe_ticks
+        probe_ticks += 1"""
+new = """        global probe_ticks
+        probe_ticks += 1
+        if probe_ticks == 3:
+            renpy.set_physical_size((1600, 900))
+            renpy.restart_interaction()"""
+assert old in s
+s = s.replace(old, new, 1)
+old = """        print("probe tick=%d unix=%.6f mono=%.6f rnd=%.6f mouse=%d,%d buttons=%s keys=%s logs=%s saved=[%s] renderer=[%s]" % (
+            probe_ticks, time.time(), time.monotonic(), random.random(), mx, my, buttons, held,
+            "true" if logs else "false", saved, renderer))"""
+new = """        gx, gy = renpy.get_mouse_pos()
+        print("probe tick=%d mouse=%d,%d vmouse=%d,%d physical=%s drawable=%s buttons=%s" % (
+            probe_ticks, mx, my, gx, gy, str(renpy.get_physical_size()),
+            str(getattr(draw, "drawable_size", None)), buttons))"""
+assert old in s
+s = s.replace(old, new, 1)
+open(p, "w").write(s)
+PYRESIZE
+rm -f "$resize/game/script.rpyc" "$resize"/game/cache/*.rpyb
+compile_project "$resize"
+zip_game "$resize" "$out/probe-resize.zip"
 
 # ---- the same probe as Ren'Py 8.0-8.4 wrote scripts (pickle protocol 2) ------
 # Ren'Py 8.0 through 8.4 kept Python 2's pickle protocol 2 for .rpyc data, so

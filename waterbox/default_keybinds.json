@@ -115,5 +115,19 @@
       "Numpad 0": "Keypad0",
       "Numpad Decimal": "KeypadDecimal"
     }
+  },
+  "AllTrollersAnalog": {
+    "Ren'Py": {
+      "Mouse X": {
+        "Value": "WMouse X",
+        "Mult": 1.0,
+        "Deadzone": 0.0
+      },
+      "Mouse Y": {
+        "Value": "WMouse Y",
+        "Mult": 1.0,
+        "Deadzone": 0.0
+      }
+    }
   }
 }
