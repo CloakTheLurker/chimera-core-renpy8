@@ -21,6 +21,8 @@
 #   keys         Shift and A in one frame type "A"; the held keys reach the game
 #   mouse        the pointer's place, buttons and wheel reach the game
 #   resolution   changing the window size keeps the drawable and pointer aligned
+#   game write   pygame.image.save in /game/drawings is overlaid in memory
+#                and listed, leaving the mounted zip unchanged
 #   save data    Export Save Data is the game's /user files; save data or its
 #                .zip in the slot is back at power-on; a bad zip is refused
 #   logs         Ren'Py's log folder exists in memory at power-on
@@ -134,6 +136,12 @@ else
 fi
 # the wheel is an event; the probe's NextRight? no: just check the run was deterministic above
 has logs "$work/pn.txt" "logs=true" "Ren'Py's log folder (/user/logs) is there at power-on"
+has gamewrite "$work/pn.txt" "game=[png] gamelist=[yes]" "a drawing saved in /game/drawings is read back and listed by Ren'Py's loader"
+if cmp -s "$games/probe.zip" "$work/probe/game.zip"; then
+	pass "gamewrite: writing in /game stays in the memory overlay; the mounted zip is unchanged"
+else
+	fail "gamewrite: the mounted game.zip changed"
+fi
 RENPY_BITS=256
 if ! grep -qw avx2 /proc/cpuinfo || ! grep -qw fma /proc/cpuinfo || ! grep -qw bmi1 /proc/cpuinfo || ! grep -qw bmi2 /proc/cpuinfo; then
 	RENPY_BITS=128

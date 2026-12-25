@@ -2,10 +2,12 @@
  * entropy, as the C library calls the guest makes.
  *
  * /game is the game/ folder of the project's zip, read through the host
- * descriptor Chimera mounted (never extracted into memory); /renpy and /py are the runtime
- * archive built into the core; /user, /tmp and an overlay on /renpy are
- * memory nodes, so what a game writes is in the machine's state; /dev/null
- * discards and /dev/urandom is the splitmix stream in the state.
+ * descriptor Chimera mounted (never extracted into memory); writes there,
+ * and on /renpy, are kept in memory nodes over the read-only source, so the
+ * archive is untouched and what a game writes is in the machine's state.
+ * /py is the runtime archive built into the core; /user, /tmp and an overlay
+ * on /renpy are memory nodes; /dev/null discards and /dev/urandom is the
+ * splitmix stream in the state.
  *
  * The libc entry points are reached through the linker's --wrap in both
  * flavours, so the native reference and the sandbox run the same virtual
@@ -593,6 +595,7 @@ struct VfsNode {
 	size_t path_len;
 	uint8_t is_dir;
 	uint8_t special; /* 0 file, 1 /dev/null, 2 /dev/random, 3 /dev/zero */
+	uint8_t whiteout; /* a file removed from the game zip, hidden here */
 	uint32_t mode;
 	uint8_t *data;
 	size_t size;
@@ -629,6 +632,23 @@ static VfsNode *node_new(const char *path, int is_dir)
 	return n;
 }
 
+/* A memory node for a path, reviving one that hid a deleted zip file. */
+static VfsNode *node_overlay(const char *path, int is_dir)
+{
+	VfsNode *n = node_find(path);
+	if (!n)
+		return node_new(path, is_dir);
+	free(n->data);
+	n->data = nullptr;
+	n->size = 0;
+	n->cap = 0;
+	n->is_dir = (uint8_t)is_dir;
+	n->special = 0;
+	n->whiteout = 0;
+	n->mode = is_dir ? 0755 : 0644;
+	return n;
+}
+
 static int parent_path(const char *path, char *out, size_t outsz)
 {
 	size_t len = strlen(path);
@@ -656,7 +676,7 @@ static bool parent_is_dir(const char *path)
 		return true;
 	VfsNode *n = node_find(parent);
 	if (n)
-		return n->is_dir != 0;
+		return !n->whiteout && n->is_dir != 0;
 	if (archive_is_dir(parent) || zip_is_dir(parent))
 		return true;
 	return false;
@@ -668,7 +688,7 @@ static int make_dir_path(const char *path, mode_t mode)
 		return -1;
 	if (!parent_is_dir(path))
 		return -1;
-	VfsNode *n = node_new(path, 1);
+	VfsNode *n = node_overlay(path, 1);
 	if (!n)
 		return -1;
 	n->mode = mode ? (uint32_t)mode : 0755;
@@ -745,6 +765,8 @@ static int lookup_kind(const char *path)
 {
 	VfsNode *n = node_find(path);
 	if (n) {
+		if (n->whiteout)
+			return -1;
 		if (n->is_dir)
 			return 1;
 		if (n->special)
@@ -772,8 +794,7 @@ static int lookup_kind(const char *path)
 
 static bool is_readonly_path(const char *path)
 {
-	return strcmp(path, "/game") == 0 || strncmp(path, "/game/", 6) == 0 ||
-		strcmp(path, "/py") == 0 || strncmp(path, "/py/", 4) == 0 ||
+	return strcmp(path, "/py") == 0 || strncmp(path, "/py/", 4) == 0 ||
 		strcmp(path, "/renpy") == 0 || strncmp(path, "/renpy/", 7) == 0 ||
 		strcmp(path, "/renpy.py") == 0;
 }
@@ -836,6 +857,41 @@ static int node_resize(VfsNode *n, size_t size)
 	if (size > n->size)
 		memset(n->data + n->size, 0, size - n->size);
 	n->size = size;
+	return 0;
+}
+
+static bool zip_has_file(const char *path)
+{
+	return strncmp(path, "/game/", 6) == 0 && zip_find(path + 6) != nullptr;
+}
+
+/* A write to a file in the mounted zip starts with a copy in a memory node,
+ * leaving the archive read-only. */
+static int materialize_game_file(const char *path)
+{
+	if (node_find(path))
+		return 0;
+	ZipEntry *e = zip_find(path + 6);
+	if (!e) {
+		errno = ENOENT;
+		return -1;
+	}
+	uint8_t *data = nullptr;
+	size_t size = 0;
+	if (!zip_read_entry(g_state.game_fd, e, &data, &size)) {
+		errno = EIO;
+		return -1;
+	}
+	VfsNode *n = node_overlay(path, 0);
+	if (!n) {
+		free(data);
+		errno = ENOMEM;
+		return -1;
+	}
+	n->data = data;
+	n->size = size;
+	n->cap = size;
+	n->mode = 0644;
 	return 0;
 }
 
@@ -957,6 +1013,7 @@ static int vfs_open_path(const char *rawpath, int flags, mode_t mode)
 	}
 	int kind = lookup_kind(path);
 	int creating = (flags & O_CREAT) != 0;
+	int writing = (flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) != 0;
 	if (kind == -1) {
 		if (!creating) {
 			errno = ENOENT;
@@ -974,12 +1031,17 @@ static int vfs_open_path(const char *rawpath, int flags, mode_t mode)
 			errno = ENOTDIR;
 			return -1;
 		}
-		VfsNode *n = node_new(path, 0);
+		VfsNode *n = node_overlay(path, 0);
 		if (!n) {
 			errno = ENOMEM;
 			return -1;
 		}
 		n->mode = mode ? (uint32_t)mode : 0644;
+		kind = 0;
+	}
+	if (kind == 4 && writing) {
+		if (materialize_game_file(path) < 0)
+			return -1;
 		kind = 0;
 	}
 	if (kind == 1 || kind == 3 || kind == 5) {
@@ -1200,7 +1262,7 @@ static void list_dir(const char *path, std::vector<std::string> &names)
 	if (pre.back() != '/')
 		pre += '/';
 	for (VfsNode *n = vfs_nodes; n; n = n->next) {
-		if (n->path_len <= pre.size() || strncmp(n->path, pre.c_str(), pre.size()) != 0)
+		if (n->whiteout || n->path_len <= pre.size() || strncmp(n->path, pre.c_str(), pre.size()) != 0)
 			continue;
 		const char *rest = n->path + pre.size();
 		if (strchr(rest, '/'))
@@ -1219,6 +1281,18 @@ static void list_dir(const char *path, std::vector<std::string> &names)
 		archive_add_children("/", names);
 	std::sort(names.begin(), names.end());
 	names.erase(std::unique(names.begin(), names.end()), names.end());
+	for (auto it = names.begin(); it != names.end();) {
+		char child[2048];
+		if (strcmp(path, "/") == 0)
+			snprintf(child, sizeof child, "/%s", it->c_str());
+		else
+			snprintf(child, sizeof child, "%s/%s", path, it->c_str());
+		VfsNode *n = node_find(child);
+		if (n && n->whiteout)
+			it = names.erase(it);
+		else
+			++it;
+	}
 	(void)plen;
 }
 
@@ -2157,6 +2231,16 @@ int __wrap_unlink(const char *path)
 		errno = EROFS;
 		return -1;
 	}
+	if (kind == 4) {
+		VfsNode *n = node_overlay(p, 0);
+		if (!n) {
+			errno = ENOMEM;
+			return -1;
+		}
+		n->whiteout = 1;
+		n->mode = 0644;
+		return 0;
+	}
 	if (kind != 0 && kind != 6) {
 		errno = EROFS;
 		return -1;
@@ -2165,6 +2249,18 @@ int __wrap_unlink(const char *path)
 	while (*pp) {
 		if (strcmp((*pp)->path, p) == 0) {
 			VfsNode *n = *pp;
+			if (zip_has_file(p)) {
+				/* The archive still holds this file: hide it. */
+				free(n->data);
+				n->data = nullptr;
+				n->size = 0;
+				n->cap = 0;
+				n->is_dir = 0;
+				n->special = 0;
+				n->mode = 0644;
+				n->whiteout = 1;
+				return 0;
+			}
 			*pp = n->next;
 			free(n->path);
 			free(n->data);
@@ -2188,6 +2284,12 @@ int __wrap_rename(const char *oldpath, const char *newpath)
 		errno = EROFS;
 		return -1;
 	}
+	if (strcmp(a, b) == 0)
+		return 0;
+	bool zip_source = lookup_kind(a) == 4;
+	bool source_backed = zip_has_file(a);
+	if (zip_source && materialize_game_file(a) < 0)
+		return -1;
 	VfsNode *n = node_find(a);
 	if (!n) {
 		errno = ENOENT;
@@ -2198,12 +2300,23 @@ int __wrap_rename(const char *oldpath, const char *newpath)
 		return -1;
 	}
 	VfsNode *ex = node_find(b);
-	if (ex) {
+	if (ex && ex != n) {
 		if (ex->is_dir || n->is_dir) {
 			errno = EISDIR;
 			return -1;
 		}
-		__wrap_unlink(b);
+		/* n replaces the old file (and any zip entry behind it) */
+		VfsNode **pp = &vfs_nodes;
+		while (*pp) {
+			if (*pp == ex) {
+				*pp = ex->next;
+				free(ex->path);
+				free(ex->data);
+				free(ex);
+				break;
+			}
+			pp = &(*pp)->next;
+		}
 	}
 	free(n->path);
 	n->path = (char *)malloc(strlen(b) + 1);
@@ -2213,6 +2326,13 @@ int __wrap_rename(const char *oldpath, const char *newpath)
 	}
 	strcpy(n->path, b);
 	n->path_len = strlen(b);
+	if (source_backed) {
+		VfsNode *w = node_overlay(a, 0);
+		if (w) {
+			w->whiteout = 1;
+			w->mode = 0644;
+		}
+	}
 	if (n->is_dir) {
 		std::string pre = std::string(a) + "/";
 		std::string npre = std::string(b) + "/";
@@ -2292,6 +2412,8 @@ int __wrap_truncate(const char *path, off_t length)
 		errno = EROFS;
 		return -1;
 	}
+	if (lookup_kind(p) == 4 && materialize_game_file(p) < 0)
+		return -1;
 	VfsNode *n = node_find(p);
 	if (!n || n->is_dir) {
 		errno = n ? EISDIR : ENOENT;

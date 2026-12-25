@@ -4,7 +4,8 @@
 # repository's probe (tests/probe), and a copy of the probe that changes its
 # window resolution at runtime, each as a zip whose top-level folder is
 # game/ with compiled .rpyc files. The probe's picture and sound are packed in
-# its own RPA-3.0 archive (game/probe.rpa).
+# its own RPA-3.0 archive (game/probe.rpa); it saves a drawing under
+# /game/drawings during its run.
 #
 # Usage: make-test-games.sh
 #   RENPY_SDK=<path>   a Ren'Py 8.5 SDK, whose renpy.sh compiles the scripts
@@ -123,6 +124,8 @@ hdr = hdr + b" " * (40 - len(hdr))
 open(os.path.join(game, "probe.rpa"), "wb").write(hdr + bytes(data) + idx)
 for n in names:
 	os.remove(os.path.join(game, n))
+os.makedirs(os.path.join(game, "drawings"), exist_ok=True)
+open(os.path.join(game, "drawings", "keep.txt"), "w").write("drawings folder\n")
 PYPROBE
 compile_project "$probe"
 zip_game "$probe" "$out/probe.zip"
@@ -145,9 +148,9 @@ new = """        global probe_ticks
             renpy.restart_interaction()"""
 assert old in s
 s = s.replace(old, new, 1)
-old = """        print("probe tick=%d unix=%.6f mono=%.6f rnd=%.6f mouse=%d,%d buttons=%s keys=%s logs=%s saved=[%s] renderer=[%s]" % (
+old = """        print("probe tick=%d unix=%.6f mono=%.6f rnd=%.6f mouse=%d,%d buttons=%s keys=%s logs=%s saved=[%s] game=[%s] gamelist=[%s] renderer=[%s]" % (
             probe_ticks, time.time(), time.monotonic(), random.random(), mx, my, buttons, held,
-            "true" if logs else "false", saved, renderer))"""
+            "true" if logs else "false", saved, game_wrote, game_list, renderer))"""
 new = """        gx, gy = renpy.get_mouse_pos()
         print("probe tick=%d mouse=%d,%d vmouse=%d,%d physical=%s drawable=%s buttons=%s" % (
             probe_ticks, mx, my, gx, gy, str(renpy.get_physical_size()),

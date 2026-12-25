@@ -56,13 +56,32 @@ init -100 python:
         if probe_ticks == 10:
             with open(path, "w") as f:
                 f.write("written at unix %.3f" % time.time())
+        game_png = os.path.join(renpy.config.gamedir, "drawings", "probe_written.png")
+        if probe_ticks == 10:
+            surf = pygame.Surface((8, 8), pygame.SRCALPHA, 32)
+            surf.fill((10, 20, 30, 255))
+            pygame.image.save(surf, game_png)
+        game_wrote = "missing"
+        try:
+            with open(game_png, "rb") as f:
+                if f.read(8) == b"\x89PNG\r\n\x1a\n":
+                    game_wrote = "png"
+                else:
+                    game_wrote = "bad"
+        except Exception:
+            pass
+        game_list = "no"
+        if probe_ticks == 11:
+            renpy.loader.cleardirfiles()
+            if "drawings/probe_written.png" in renpy.list_files():
+                game_list = "yes"
         logs = os.path.isdir(renpy.config.logdir)
         draw = renpy.display.draw
         info = getattr(draw, "info", {}) if draw is not None else {}
         renderer = "%s / %s" % (info.get("gpu_name", "?"), info.get("gpu_driver_version", "?"))
-        print("probe tick=%d unix=%.6f mono=%.6f rnd=%.6f mouse=%d,%d buttons=%s keys=%s logs=%s saved=[%s] renderer=[%s]" % (
+        print("probe tick=%d unix=%.6f mono=%.6f rnd=%.6f mouse=%d,%d buttons=%s keys=%s logs=%s saved=[%s] game=[%s] gamelist=[%s] renderer=[%s]" % (
             probe_ticks, time.time(), time.monotonic(), random.random(), mx, my, buttons, held,
-            "true" if logs else "false", saved, renderer))
+            "true" if logs else "false", saved, game_wrote, game_list, renderer))
 
     config.periodic_callbacks.append(_probe_tick)
 
