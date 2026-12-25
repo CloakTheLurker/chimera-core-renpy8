@@ -17,7 +17,10 @@
 # weak hooks: Off keeps isotropic filtering (deterministic and fast); On
 # advertises up to 16x; Linear leaves the game's filters and mipmaps alone,
 # Bilinear forces linear without mipmaps, and Nearest forces nearest without
-# mipmaps.
+# mipmaps. Mesa is built with NDEBUG so its assertions (which call
+# llvmpipe_get_format_alignment in every 4x4 block access) are compiled out;
+# patches 0005 and 0006 use SSE2 for the per-tile clear rows and the
+# RGBA-to-BGRA readback swizzle, writing the same bytes.
 #
 # Why the host gets the SAME Mesa: a game can ask its OpenGL questions
 # (glGetString, the limits, reading pixels back) and act on the answers, so
@@ -162,7 +165,8 @@ fi
 opts="-Dforce_fallback_for=zlib,expat -Dgallium-drivers=swrast -Dvulkan-drivers= \
   -Dllvm=enabled -Dshared-llvm=disabled -Dosmesa=true -Dopengl=true -Dglx=disabled -Degl=disabled \
   -Dgbm=disabled -Dglvnd=false -Dplatforms= -Dgles1=disabled -Dgles2=disabled \
-  -Ddefault_library=static -Dbuild-tests=false -Dzstd=disabled -Dshared-glapi=disabled"
+  -Ddefault_library=static -Dbuild-tests=false -Dzstd=disabled -Dshared-glapi=disabled \
+  -Db_ndebug=true"
 
 # Neither flavour may see the host's optional libraries: the guest because it
 # cannot link them, the host because then the two would not be the same Mesa.

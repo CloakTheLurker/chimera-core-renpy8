@@ -1,0 +1,65 @@
+From: Chimera
+Subject: [PATCH] chimera: fast SSE2 RGBA-to-BGRA readback swizzle
+
+convert_ubyte_rgba_to_bgra handles the whole software frame on every
+glReadPixels(GL_BGRA), swapping R and B in each 32-bit pixel. Do four
+pixels at a time with SSE2 shifts and masks on x86-64, keeping the
+existing scalar and 64-bit fallbacks. The converted bytes are identical.
+---
+--- a/src/mesa/main/format_utils.c
++++ b/src/mesa/main/format_utils.c
+@@ -24,6 +24,10 @@
+ 
+ #include <stdlib.h>
+ 
++#if defined(__SSE2__)
++#include <emmintrin.h>
++#endif
++
+ #include "errors.h"
+ #include "format_utils.h"
+ #include "glformats.h"
+@@ -202,6 +206,32 @@
+ {
+    int row;
+ 
++#if defined(__SSE2__)
++   const __m128i keep = _mm_set1_epi32((int)0xff00ff00u);
++   const __m128i rmask = _mm_set1_epi32(0x000000ff);
++   const __m128i bmask = _mm_set1_epi32(0x00ff0000);
++
++   for (row = 0; row < (int)height; row++) {
++      const uint8_t *srow = src;
++      uint8_t *drow = dst;
++      size_t x = 0;
++      for (; x + 4 <= width; x += 4) {
++         __m128i v = _mm_loadu_si128((const __m128i *)(srow + x * 4));
++         v = _mm_or_si128(_mm_and_si128(v, keep),
++                          _mm_or_si128(_mm_slli_epi32(_mm_and_si128(v, rmask), 16),
++                                       _mm_srli_epi32(_mm_and_si128(v, bmask), 16)));
++         _mm_storeu_si128((__m128i *)(drow + x * 4), v);
++      }
++      for (; x < width; x++) {
++         const uint32_t s = ((const uint32_t *)srow)[x];
++         ((uint32_t *)drow)[x] = (s & 0xff00ff00u) |
++                                 ((s & 0x000000ffu) << 16) |
++                                 ((s & 0x00ff0000u) >> 16);
++      }
++      src += src_stride;
++      dst += dst_stride;
++   }
++#else
+    if (sizeof(void *) == 8 &&
+        src_stride % 8 == 0 &&
+        dst_stride % 8 == 0 &&
+@@ -244,9 +274,9 @@
+          dst += dst_stride;
+       }
+    }
++#endif
+ }
+ 
+-
+ /**
+  * This can be used to convert between most color formats.
+  *

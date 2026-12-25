@@ -13,6 +13,9 @@
 #include <Python.h>
 
 #include <SDL2/SDL.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 #include <errno.h>
 #include <limits.h>
@@ -376,6 +379,35 @@ static void readback_picture(void)
 		return;
 	/* OpenGL rows run bottom to top; the picture is opaque and top row first */
 	uint32_t *p = g_state.picture;
+#if defined(__SSE2__)
+	const __m128i alpha = _mm_set1_epi32((int)0xFF000000u);
+	for (int y = 0; y < h / 2; y++) {
+		uint32_t *a = p + (size_t)y * w;
+		uint32_t *b = p + (size_t)(h - 1 - y) * w;
+		int x = 0;
+		for (; x + 4 <= w; x += 4) {
+			__m128i va = _mm_loadu_si128((const __m128i *)(a + x));
+			__m128i vb = _mm_loadu_si128((const __m128i *)(b + x));
+			_mm_storeu_si128((__m128i *)(a + x), _mm_or_si128(vb, alpha));
+			_mm_storeu_si128((__m128i *)(b + x), _mm_or_si128(va, alpha));
+		}
+		for (; x < w; x++) {
+			uint32_t t = a[x];
+			a[x] = b[x] | 0xFF000000u;
+			b[x] = t | 0xFF000000u;
+		}
+	}
+	if (h & 1) {
+		uint32_t *m = p + (size_t)(h / 2) * w;
+		int x = 0;
+		for (; x + 4 <= w; x += 4) {
+			__m128i vm = _mm_loadu_si128((const __m128i *)(m + x));
+			_mm_storeu_si128((__m128i *)(m + x), _mm_or_si128(vm, alpha));
+		}
+		for (; x < w; x++)
+			m[x] |= 0xFF000000u;
+	}
+#else
 	for (int y = 0; y < h / 2; y++) {
 		uint32_t *a = p + (size_t)y * w;
 		uint32_t *b = p + (size_t)(h - 1 - y) * w;
@@ -390,6 +422,7 @@ static void readback_picture(void)
 		for (int x = 0; x < w; x++)
 			m[x] |= 0xFF000000u;
 	}
+#endif
 }
 
 /* ---- audio -------------------------------------------------------------- */

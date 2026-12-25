@@ -1,0 +1,73 @@
+From: Chimera
+Subject: [PATCH] chimera: fast SSE2 util_memset32/util_memset64
+
+llvmpipe's tile clear calls util_memset32 once per 64-pixel row (about
+15,000 times a frame on a 1280x720 target). The x86-64 rep stosl helper
+has a high per-call cost for such short rows; fill with SSE2 128-bit
+stores and a short scalar tail instead. The bytes written are identical.
+Standalone Mesa gets the same helper.
+---
+--- a/src/util/u_memset.h
++++ b/src/util/u_memset.h
+@@ -27,16 +27,25 @@
+ 
+ #include "util/detect.h"
+ 
++#if DETECT_CC_GCC && DETECT_ARCH_X86_64
++#include <emmintrin.h>
++#endif
++
+ static inline void *
+ util_memset32(void *s, uint32_t ui, size_t n)
+ {
+ #if DETECT_CC_GCC && DETECT_ARCH_X86_64
+-   long d0, d1;
+-   __asm__ volatile("rep\n\t"
+-                    "stosl"
+-                    : "=&c" (d0), "=&D" (d1)
+-                    : "a" (ui), "1" (s), "0" (n)
+-                    : "memory");
++   uint32_t *xs = (uint32_t *)s;
++   if (n >= 4) {
++      const __m128i v = _mm_set1_epi32((int)ui);
++      while (n >= 4) {
++         _mm_storeu_si128((__m128i *)xs, v);
++         xs += 4;
++         n -= 4;
++      }
++   }
++   while (n--)
++      *xs++ = ui;
+    return s;
+ #else
+    uint32_t *xs = (uint32_t *)s;
+@@ -50,12 +59,17 @@
+ util_memset64(void *s, uint64_t ui, size_t n)
+ {
+ #if DETECT_CC_GCC && DETECT_ARCH_X86_64
+-   long d0, d1;
+-   __asm__ volatile("rep\n\t"
+-                    "stosq"
+-                    : "=&c" (d0), "=&D" (d1)
+-                    : "a" (ui), "1" (s), "0" (n)
+-                    : "memory");
++   uint64_t *xs = (uint64_t *)s;
++   if (n >= 2) {
++      const __m128i v = _mm_set1_epi64x((long long)ui);
++      while (n >= 2) {
++         _mm_storeu_si128((__m128i *)xs, v);
++         xs += 2;
++         n -= 2;
++      }
++   }
++   while (n--)
++      *xs++ = ui;
+    return s;
+ #else
+    uint64_t *xs = (uint64_t *)s;
+@@ -63,5 +77,4 @@
+       *xs++ = ui;
+    return s;
+ #endif
+-
+ }
