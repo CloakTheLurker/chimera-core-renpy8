@@ -24,7 +24,8 @@
 #                .zip in the slot is back at power-on; a bad zip is refused
 #   logs         Ren'Py's log folder exists in memory at power-on
 #   renderer     the picture is llvmpipe (LLVM 18.1.8), AVX2 by default and
-#                Baseline with the setting
+#                Baseline with the setting; Texture Filtering Nearest and
+#                Bilinear and Anisotropic Filtering On work and match native
 #   version      scripts of Ren'Py 7.x, 8.6+ and a bad RPA are refused, naming
 #                the right core or format
 #   refusals     a missing zip, a file that is not a zip, a zip with no scripts
@@ -124,6 +125,32 @@ has renderer "$work/pn.txt" "renderer=[llvmpipe (LLVM 18.1.8, $RENPY_BITS bits)"
 mkwork probebase "$games/probe.zip" '{"drawingCode": "Baseline"}'
 "$wbx" "$core" "$work/probebase" --frames 4 > "$work/pbase.txt" 2> /dev/null
 has drawing-code "$work/pbase.txt" "renderer=[llvmpipe (LLVM 18.1.8, 128 bits)" "Drawing Code Baseline: 128-bit code in the sandbox"
+
+# Software texture filtering and anisotropic settings.
+mkwork probeplain "$games/probe.zip"
+"$native" "$work/probeplain" --frames 6 > "$work/pp.txt" 2> /dev/null
+mkwork probefilter "$games/probe.zip" '{"textureFilter": "Nearest"}'
+"$native" "$work/probefilter" --frames 6 > "$work/pf-n.txt" 2> /dev/null
+"$wbx" "$core" "$work/probefilter" --frames 6 > "$work/pf-w.txt" 2> /dev/null
+same filters "$work/pf-n.txt" "$work/pf-w.txt" "Texture Filtering Nearest: native = sandbox"
+if [ "$(value "$work/pf-n.txt" videoHash)" != "$(value "$work/pp.txt" videoHash)" ]; then
+	pass "filters: Texture Filtering Nearest changes the picture"
+else
+	fail "filters: Texture Filtering Nearest drew the same picture as Linear"
+fi
+mkwork probebilinear "$games/probe.zip" '{"textureFilter": "Bilinear"}'
+"$native" "$work/probebilinear" --frames 4 > "$work/pbi-n.txt" 2> /dev/null
+"$wbx" "$core" "$work/probebilinear" --frames 4 > "$work/pbi-w.txt" 2> /dev/null
+same filters "$work/pbi-n.txt" "$work/pbi-w.txt" "Texture Filtering Bilinear: native = sandbox"
+mkwork probeaniso "$games/probe.zip" '{"anisotropicFiltering": "On"}'
+"$native" "$work/probeaniso" --frames 6 > "$work/pa-n.txt" 2> /dev/null
+"$wbx" "$core" "$work/probeaniso" --frames 6 > "$work/pa-w.txt" 2> /dev/null
+same filters "$work/pa-n.txt" "$work/pa-w.txt" "Anisotropic Filtering On: native = sandbox"
+if [ "$(value "$work/pa-n.txt" videoHash)" != "$(value "$work/pp.txt" videoHash)" ]; then
+	pass "filters: Anisotropic Filtering On changes the picture"
+else
+	fail "filters: Anisotropic Filtering On drew the same picture as Off"
+fi
 
 # turbo: first half not shown
 "$native" "$work/probe" --frames $pf "${probe_movie[@]}" --turbo > "$work/pt.txt" 2> /dev/null

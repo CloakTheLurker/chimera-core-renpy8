@@ -60,6 +60,8 @@ struct ChimeraState {
 
 	/* the virtual machine's settings */
 	int32_t drawing_code; /* 1 = AVX2, 0 = Baseline */
+	int32_t texture_filter; /* 0 = Linear, 1 = Bilinear, 2 = Nearest */
+	int32_t max_anisotropy; /* 1 = Off, 16 = On */
 
 	/* the game zip: the host descriptor it is read through, and its size */
 	int32_t game_fd;

@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -688,6 +689,8 @@ ECL_EXPORT int Init(void)
 	g_state.axes[0] = 32768;
 	g_state.axes[1] = 32768;
 	g_state.drawing_code = 1;
+	g_state.texture_filter = 0;
+	g_state.max_anisotropy = 1;
 
 	char v[64];
 	if (chimera_setting_str("frameRate", v, sizeof v)) {
@@ -701,6 +704,16 @@ ECL_EXPORT int Init(void)
 	g_state.start_time = (int32_t)st;
 	if (chimera_setting_str("drawingCode", v, sizeof v))
 		g_state.drawing_code = strcmp(v, "Baseline") == 0 ? 0 : 1;
+	if (chimera_setting_str("textureFilter", v, sizeof v)) {
+		if (strcasecmp(v, "Bilinear") == 0)
+			g_state.texture_filter = 1;
+		else if (strcasecmp(v, "Nearest") == 0)
+			g_state.texture_filter = 2;
+		else
+			g_state.texture_filter = 0;
+	}
+	if (chimera_setting_str("anisotropicFiltering", v, sizeof v))
+		g_state.max_anisotropy = strcasecmp(v, "On") == 0 ? 16 : 1;
 
 	/* controlled environment: nothing of the host, fixed locale and UTC */
 	setenv("HOME", "/user", 1);
@@ -931,6 +944,16 @@ ECL_EXPORT int GetMemoryDomainHidden(int index)
 ECL_EXPORT int chimera_llvmpipe_avx2(void)
 {
 	return g_state.drawing_code ? 1 : 0;
+}
+
+ECL_EXPORT int chimera_llvmpipe_texture_filter(void)
+{
+	return g_state.texture_filter;
+}
+
+ECL_EXPORT int chimera_llvmpipe_max_anisotropy(void)
+{
+	return g_state.max_anisotropy;
 }
 
 ECL_EXPORT const char *SuggestSettings(void)
