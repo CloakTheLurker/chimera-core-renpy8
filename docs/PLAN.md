@@ -81,11 +81,17 @@ need.
   of every frame is read with glReadPixels into the core's invisible memory
   (1920x1080 capacity), shown or not, and never savestated. Mesa's pinned
   CPU patch and `chimera_llvmpipe_avx2()` implement the Drawing Code
-  setting; llvmpipe reports no anisotropic filtering (`mesa-patches/0004`),
-  because Ren'Py enables the maximum anisotropy on every texture and
-  llvmpipe's one-CPU elliptical filter cost several times the rest of a
-  frame, while isotropic filtering is deterministic and sufficient for
-  these games. Machine specification 3 is declared.
+  setting. The project's Texture Filtering setting chooses Linear (the
+  default, the game's own linear filters and mipmaps), Bilinear (linear
+  without mipmaps) or Nearest (no filters or mipmaps); its Anisotropic
+  Filtering setting chooses Off (the default) or On (llvmpipe advertises
+  up to 16x). These reach llvmpipe through weak hooks (`mesa-patches/0004`):
+  Off keeps isotropic filtering because Ren'Py asks for the maximum
+  anisotropy on every texture and llvmpipe's one-CPU elliptical filter
+  costs several times the rest of a frame; On enables that sharper filter
+  at several times the software cost. The default is deterministic and
+  matches the previous isotropic pictures. Machine specification 3 is
+  declared.
 - **Hardware renderer.** The project's Renderer setting offers `software`
   (the default, llvmpipe as above) and `opengl-hw`: when Chimera offers the
   GPU bridge, `SetGpuBridge` installs Ren'Py's 198 generated GL wrappers
@@ -178,8 +184,9 @@ need.
   (the lock pointer, not the functor, identifies an active non-TLS call).
   `setup-mesa.sh` builds
   Mesa 24.0.9 for both flavours with its llvmpipe capabilities pinned
-  (no anisotropic filtering, one CPU, AVX2 only through the Drawing Code
-  setting); `waterbox/build-deps.sh` builds the
+  (anisotropic filtering and texture filters through the core's settings
+  hooks, one CPU, AVX2 only through the Drawing Code setting);
+  `waterbox/build-deps.sh` builds the
   static C libraries; `waterbox/build-python.sh` builds CPython 3.12.8
   static; `waterbox/build_runtime.py` builds `runtime_pak.bin`, compiling
   the standard library and Ren'Py's pure Python modules to bytecode as well
@@ -197,17 +204,20 @@ Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
 1.2.0, miniBox `3a483f31a58f`, Ren'Py 8.5.3.26051504, Python 3.12.8,
 Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
 checks below were rerun on 2026-12-24 with Mesa patch 0004, the optional
-hardware renderer, Ren'Py's pure Python modules stored as bytecode and the
-large-game startup archive and script checks.
+hardware renderer, Ren'Py's pure Python modules stored as bytecode, the
+large-game startup archive and script checks, and the software texture
+filtering settings.
 
-- `waterbox/run-gate.sh -m <miniBox>`: **43 passed, 0 failed**. The probe
+- `waterbox/run-gate.sh -m <miniBox>`: **48 passed, 0 failed**. The probe
   (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
   native reference frame by frame in pictures, sound, steps and lines. The
   gate also passes save+load before every frame on the probe and the
   tutorial's first 160 frames, session reload in a new host, turbo-state
   equality at frames 150, 250 and 299, the fixed clock and frame rate,
   stalled host, keyboard and mouse input, save-data export and seeding,
-  llvmpipe rendering and Drawing Code Baseline, Ren'Py 7.x and 8.6+ refusal,
+  llvmpipe rendering and Drawing Code Baseline, Texture Filtering Nearest
+  and Bilinear and Anisotropic Filtering On (native = sandbox, and Nearest
+  and On change the picture), Ren'Py 7.x and 8.6+ refusal,
   bad-RPA refusal and missing or non-zip game refusal. The new protocol-2
   probe also runs in both builds and matches them, while the Python 2
   protocol-2 fixture is still refused as Ren'Py 7.x. A released-game-shaped
@@ -219,14 +229,14 @@ large-game startup archive and script checks.
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 60,361,819 bytes,
-  SHA1 `3540ebcfa310c9014572e938b1bf9d1d78e4eac2`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 60,362,436 bytes,
+  SHA1 `ddb2e2cf9a424e280343f10135a66d2d86758c5d`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `4264e26756d3+local` from clean
-  commit `4264e26756d3` (large-game archive and script checks, Ren'Py's
-  pure Python modules as bytecode, on top of Mesa patch 0004 and the
-  hardware renderer).
+  below rsp). The build recorded `version` `7ac5d1319669+local` from clean
+  commit `7ac5d1319669` (software filtering settings, on top of the
+  large-game startup checks, Ren'Py's pure Python modules as bytecode,
+  Mesa patch 0004 and the hardware renderer).
 - **Rendering speed (`mesa-patches/0004`).** Measured with a local native
   timing harness linked from the same core, Ren'Py and Mesa objects (100
   frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
@@ -241,6 +251,20 @@ large-game startup archive and script checks.
   about 1.4 ms. This rendering change leaves startup time unchanged; the
   gate still matches native and sandbox pictures, sound and lines bit for
   bit.
+- **Software filtering settings (`mesa-patches/0004`).** A local native
+  timing harness linked from the same core, Ren'Py and Mesa objects (100
+  frames on the probe after 10 warm-up frames, three runs each) measured
+  Linear/Anisotropic Off at 39.50 ms a frame (39.05-40.56), Bilinear at
+  30.12 ms (1.31x faster), Nearest at 23.85 ms (1.66x faster), and
+  Anisotropic On at 165.74 ms (4.2x slower). On a test image (a 512x512
+  checker drawn at zoom 0.25), Bilinear differed from Linear in 627 of
+  230,400 pixels (max 64/255) and Nearest in 61,349 (max 180); with the
+  checker rotated 30 degrees at zoom 0.5, Anisotropic On differed from Off
+  in 66,238 pixels (max 174). Bilinear leaves the probe's 1:1 pictures
+  unchanged because it has no minified texture, and the default Linear/Off
+  output matched the previous binary on the probe and Date Ariane. The
+  gate checks Nearest, Bilinear and On for native = sandbox and that
+  Nearest and On change the probe picture.
 - **Startup bytecode (`build_runtime.py`).** Measured with the native
   reference and the same source tree, SDK and runtime contents, one frame
   per run of the probe, alternating old/new order: with Ren'Py's pure
@@ -334,7 +358,9 @@ Not yet proved:
   macOS, or through the keybind-adoption check. Startup time was measured
   on the native reference; the sandbox package's startup was checked only
   functionally by the gate and frontend, and the large-game timings stop
-  after one frame rather than playing through the games.
+  after one frame rather than playing through the games. The two new
+  software filtering settings were tested through the native/sandbox gate
+  and native test images, not clicked through in a window frontend.
 - The real games were played through startup, menus, first dialogue and
   input/savestate checks, not complete playthroughs; Ren'Py's tutorial and
   the probe cover the frame-by-frame native/sandbox equivalence.

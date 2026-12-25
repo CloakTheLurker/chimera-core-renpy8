@@ -30,12 +30,15 @@ core's memory and are carried by savestates.
 - **Settings**: Frame Rate (60 by default), Starting Clock (the date the
   game reads, default 2000-01-01 UTC; movies need the same value),
   Drawing Code (AVX2, the default, or Baseline for identical pictures on
-  any computer), and Renderer: `software` (the default; Mesa llvmpipe
-  inside the sandbox, identical pictures on every computer) or `opengl-hw`
-  (Ren'Py's OpenGL calls go through Chimera's GPU bridge to the computer's
-  graphics driver, much faster but not deterministic between computers;
-  it falls back to software when Chimera has no bridge or no driver gives
-  a context).
+  any computer), Texture Filtering (Linear, the default; Bilinear; or
+  Nearest), Anisotropic Filtering (Off, the default, or On), and Renderer:
+  `software` (the default; Mesa llvmpipe inside the sandbox, identical
+  pictures on every computer) or `opengl-hw` (Ren'Py's OpenGL calls go
+  through Chimera's GPU bridge to the computer's graphics driver, much
+  faster but not deterministic between computers; it falls back to software
+  when Chimera has no bridge or no driver gives a context). Texture
+  Filtering and Anisotropic Filtering shape the software renderer's speed
+  and picture and do not affect `opengl-hw`.
 - **Save data**: Emulator > Export Save Data writes the game's `/user`
   files (saves, persistent); the project's "Save data" slot puts them back
   before the game starts.
