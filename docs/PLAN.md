@@ -185,7 +185,9 @@ need.
   `setup-mesa.sh` builds
   Mesa 24.0.9 for both flavours with its llvmpipe capabilities pinned
   (anisotropic filtering and texture filters through the core's settings
-  hooks, one CPU, AVX2 only through the Drawing Code setting);
+  hooks, one CPU, AVX2 only through the Drawing Code setting), built with
+  NDEBUG so its assertions are compiled out and with the SSE2 tile-clear
+  and readback swizzle helpers (patches 0005 and 0006);
   `waterbox/build-deps.sh` builds the
   static C libraries; `waterbox/build-python.sh` builds CPython 3.12.8
   static; `waterbox/build_runtime.py` builds `runtime_pak.bin`, compiling
@@ -203,10 +205,10 @@ need.
 Run on Fedora Linux 45 (x86-64, GCC 16.2.1, binutils 2.47.20260726, musl
 1.2.0, miniBox `3a483f31a58f`, Ren'Py 8.5.3.26051504, Python 3.12.8,
 Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
-checks below were rerun on 2026-12-24 with Mesa patch 0004, the optional
-hardware renderer, Ren'Py's pure Python modules stored as bytecode, the
-large-game startup archive and script checks, and the software texture
-filtering settings.
+checks below were rerun on 2026-12-24 with Mesa patches 0004-0006 and
+NDEBUG, the optional hardware renderer, Ren'Py's pure Python modules stored
+as bytecode, the large-game startup archive and script checks, and the
+software texture filtering settings.
 
 - `waterbox/run-gate.sh -m <miniBox>`: **48 passed, 0 failed**. The probe
   (130 frames, 43 printed lines) and Ren'Py's tutorial (600 frames) match the
@@ -229,14 +231,16 @@ filtering settings.
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 60,362,436 bytes,
-  SHA1 `ddb2e2cf9a424e280343f10135a66d2d86758c5d`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,838,213 bytes,
+  SHA1 `7d991c4a195fa582b48d89080e6eee1040663c43`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `7ac5d1319669+local` from clean
-  commit `7ac5d1319669` (software filtering settings, on top of the
-  large-game startup checks, Ren'Py's pure Python modules as bytecode,
-  Mesa patch 0004 and the hardware renderer).
+  below rsp). The build recorded `version` `998aff7f18f3+local` from clean
+  commit `998aff7f18f3` (Mesa NDEBUG and SSE2 fast paths, on top of the
+  software filtering settings, large-game startup checks, Ren'Py's pure
+  Python modules as bytecode, Mesa patch 0004 and the hardware renderer).
+  NDEBUG also removed the assertion code from the core, shrinking the
+  package by 524,223 bytes.
 - **Rendering speed (`mesa-patches/0004`).** Measured with a local native
   timing harness linked from the same core, Ren'Py and Mesa objects (100
   frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
@@ -289,6 +293,24 @@ filtering settings.
   would load (slot 2, else slot 1), marker searches use memchr on the
   first pattern byte, and the payload buffer is reused; `zip_read_entry`
   streams input chunks instead of allocating the compressed entry too.
+- **Mesa/llvmpipe compiler and fast-path assessment.** Probe software
+  frame times with the native timing harness (200 frames after warm-up,
+  three alternating runs): the original Mesa (O2, assertions enabled)
+  39.76 ms a frame; O2 with `b_ndebug=true` 36.21 ms (8.9% faster); and
+  with NDEBUG plus the SSE2 tile clear, RGBA-to-BGRA readback swizzle and
+  core row flip 35.47 ms (10.8% faster than the original, 1.12x). Sampling
+  showed the assertions called `llvmpipe_get_format_alignment` per 4x4
+  block; the SSE2 clear and readback kept the bytes written identical.
+  Mesa `-O3` with NDEBUG measured 36.29 ms, no gain over O2's 36.26 ms
+  and a 201.4 MB native bench binary against 187.1 MB. LTO with NDEBUG
+  measured 37.71 ms against 38.04 ms (about 0.9%, within noise) in two
+  alternating runs, with 84 s compile and 134 s final link instead of a
+  208 s compile and 10 s link. LLVM shader codegen `Aggressive` measured
+  35.52 ms against 35.57 ms (no gain), and `GALLIVM_PERF` flags had no
+  consistent gain while changing filtering; neither was adopted. The
+  adopted default pictures matched before and after on the probe, Date
+  Ariane and the minified/rotated test, and the final gate and frontend
+  checks passed.
 - **Hardware renderer (`opengl-hw`, GPU bridge).** Measured through
   Chimera's `chimera-run` on the same laptop with the host's Mesa 26.3.2 on
   AMD Radeon Vega 10 Graphics (radeonsi, compatibility profile 4.6):
@@ -360,7 +382,11 @@ Not yet proved:
   functionally by the gate and frontend, and the large-game timings stop
   after one frame rather than playing through the games. The two new
   software filtering settings were tested through the native/sandbox gate
-  and native test images, not clicked through in a window frontend.
+  and native test images, not clicked through in a window frontend. The
+  `-O3`, LTO, JIT `Aggressive` and `GALLIVM_PERF` trials were measured on
+  the native probe harness only; the adopted NDEBUG and SSE2 paths were
+  checked in the sandbox by the gate and frontend but not timed there
+  separately.
 - The real games were played through startup, menus, first dialogue and
   input/savestate checks, not complete playthroughs; Ren'Py's tutorial and
   the probe cover the frame-by-frame native/sandbox equivalence.
