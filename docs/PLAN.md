@@ -24,11 +24,12 @@ need.
   by Ren'Py: one top-level folder holding `game/` (its `.rpyc` scripts,
   `.rpa` archives, images and sound) beside the engine and launchers, or
   `game/` alone at its top. The core finds that `game/` folder in the
-  central directory, mounts only its entries as read-only `/game` from
-  the descriptor Chimera mounted, and ignores the engine and other files
-  in the archive. The zip is never copied into memory, modified or
-  extracted. Saves, persistent and logs live in `/user` memory and in
-  savestates; `/renpy` and `/py` are read-only.
+  central directory, mounts only its entries as `/game` from the descriptor
+  Chimera mounted, and ignores the engine and other files in the archive.
+  Reads come from the zip; writes under `/game` are kept in memory nodes
+  over it so the zip is never copied into memory, modified or extracted.
+  Saves, persistent and logs live in `/user` memory and in savestates;
+  `/py` is read-only and `/renpy` is overlaid in memory as well.
 - **Script generation sniff.** At Init and SuggestSettings the core reads
   every `.rpyc`/`.rpymc`/`.rpa` entry. A `.rpyc` without the `RENPY RPC2`
   header is refused as Ren'Py 7.x/older (`error.renpy_old`). A Python 2
@@ -119,9 +120,11 @@ need.
   `/renpy`, `/py` and `/renpy.py` from the compressed `runtime_pak.bin`
   built into the core (the Python standard library, six/ecdsa and Ren'Py's
   pure Python modules stored as `.pyc`), `/game` from the mounted zip, and
-  in-memory `/user`, `/tmp` and `/renpy` overlay (`/renpy` and `/py` are
-  read-only; Ren'Py's common scripts whose SDK precompiled copy does not
-  match are compiled in memory and not written back). Compressed game
+  in-memory `/user`, `/tmp`, a `/renpy` overlay and a `/game` overlay
+  (`/py` is read-only; a write to a zip file copies it into a memory node
+  first, and unlink/rename hide or replace zip entries with whiteouts;
+  Ren'Py's common scripts whose SDK precompiled copy does not match are
+  compiled in memory and not written back). Compressed game
   entries are inflated in chunks; a `.rpa` generation check streams only
   the header, and a `.rpyc` check inspects the slot Ren'Py would load.
   Logs go to
@@ -208,15 +211,19 @@ Cython 3.1.4, LLVM 18.1.8, Mesa 24.0.9). The gate, frontend and package
 checks below were rerun on 2026-12-24 with Mesa patches 0004-0006 and
 NDEBUG, the optional hardware renderer, Ren'Py's pure Python modules stored
 as bytecode, the large-game startup archive and script checks, the
-software texture filtering settings, and the mouse alignment fix.
+software texture filtering settings, the mouse alignment fix, and the
+`/game` write overlay.
 
-- `waterbox/run-gate.sh -m <miniBox>`: **51 passed, 0 failed**. The probe
+- `waterbox/run-gate.sh -m <miniBox>`: **53 passed, 0 failed**. The probe
   (130 frames, 43 printed lines), the probe changing its resolution at
   runtime (1600x900) and Ren'Py's tutorial (600 frames) match the native
   reference frame by frame in pictures, sound, steps and lines. The resize
   leg checks that Mouse X 60000 / Mouse Y 50000 lands at virtual 1171,548
   after the change (drawable 1600x900) and the readback picture is 1600x900.
-  The gate also passes save+load before every frame on the probe and the
+  The probe also saves a PNG with `pygame.image.save` in
+  `/game/drawings`, reads it back and lists it through Ren'Py's loader,
+  while the mounted `game.zip` stays byte-identical. The gate also passes
+  save+load before every frame on the probe and the
   tutorial's first 160 frames, session reload in a new host, turbo-state
   equality at frames 150, 250 and 299, the fixed clock and frame rate,
   stalled host, keyboard and mouse input, save-data export and seeding,
@@ -234,17 +241,17 @@ software texture filtering settings, and the mouse alignment fix.
   the same movie in a hand-written project reach the native reference's
   last picture pixel for pixel. Turbo states at frames 150, 250 and 299 of
   the project are the same bytes drawn or not.
-- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,838,433 bytes,
-  SHA1 `f44f2071b3f95c0a3c827dcae6117d35c0fa7257`. The package script wrote
+- `waterbox/build-package.sh`: `renpy8.chimeraCore`, 59,837,555 bytes,
+  SHA1 `e570d24d04ffcf877015334cc645f17cd7a9e5ed`. The package script wrote
   the zip twice and compared the two SHA1s; `check-wbx.sh` reported the
   guest clean (PT_TLS declared, no TLS symbols, no `%fs` accesses, nothing
-  below rsp). The build recorded `version` `cc3a84c8ab51+local` from clean
-  commit `cc3a84c8ab5118807007cd6131edd3fb444475f3` (the mouse alignment fix
-  and default mouse-axis bindings, on top of Mesa NDEBUG and SSE2 fast
-  paths, the software filtering settings, large-game startup checks,
-  Ren'Py's pure Python modules as bytecode, Mesa patch 0004 and the
-  hardware renderer). Chimera's `test_package` contract checks on the
-  package: `all ok`.
+  below rsp). The build recorded `version` `ddd0a3a334d6+local` from clean
+  commit `ddd0a3a334d62de8555de4b8459ab9109a396054` (the `/game` write
+  overlay, on top of the mouse alignment fix and default mouse-axis
+  bindings, Mesa NDEBUG and SSE2 fast paths, the software filtering
+  settings, large-game startup checks, Ren'Py's pure Python modules as
+  bytecode, Mesa patch 0004 and the hardware renderer). Chimera's
+  `test_package` contract checks on the package: `all ok`.
 - **Mouse alignment at a custom resolution.** Ren'Py's GL2 renderer asks
   SDL for the physical window size and maps mouse events from it to virtual
   coordinates, while the core maps Mouse X/Y against the drawable size. The
@@ -260,6 +267,17 @@ software texture filtering settings, and the mouse alignment fix.
   rerecord run (save+load before every frame, 30 frames) matched the
   straight run. The probe was stopped at 1600x900 readback with no empty
   frame.
+- **Writes in `/game`.** WaniGame saves each canvas with
+  `pygame.image.save` as `/game/drawings/Drawing_<time>_<seed>_<n>.png`
+  and reads it back with `open`; with `/game` read-only it stopped with
+  `renpy.pygame.error.error: Couldn't open /game/drawings/...png`. The
+  virtual disk now keeps those writes in memory nodes over the mounted
+  zip (new files and directories, copy-on-write replaces of zip files, and
+  whiteouts for unlink/rename), so the archive stays byte-identical.
+  Verified with the probe's PNG save/read/loader listing in native and
+  sandbox, and manually with copy-on-write, rename, unlink and mkdir
+  operations matching in both builds; the mounted zip's SHA1 did not
+  change.
 - **Rendering speed (`mesa-patches/0004`).** Measured with a local native
   timing harness linked from the same core, Ren'Py and Mesa objects (100
   frames after `Init`, drawing on, on this laptop at about 1.5 GHz):
@@ -406,7 +424,11 @@ Not yet proved:
   mouse-axis alignment after a resolution change and the new default
   Mouse X/Y bindings were checked by the native/sandbox resized-probe gate
   and Chimera's package contract test, not clicked through in a Qt window.
-  The `-O3`, LTO, JIT `Aggressive` and `GALLIVM_PERF` trials were measured on
+  The `/game` overlay was checked by the probe's `pygame.image.save`,
+  read-back and loader listing and manual copy-on-write, rename, unlink and
+  mkdir runs in native and sandbox, not by playing WaniGame through to the
+  Chapter 3 drawing screen. The `-O3`, LTO, JIT `Aggressive` and
+  `GALLIVM_PERF` trials were measured on
   the native probe harness only; the adopted NDEBUG and SSE2 paths were
   checked in the sandbox by the gate and frontend but not timed there
   separately.
